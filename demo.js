@@ -1,0 +1,143 @@
+/* =====================================================================
+ *  PF Tracker — demo.js
+ *  In-browser fake backend, used only when config.js has API_URL: 'DEMO'.
+ *  Sample data is synthetic (not your real spreadsheet).
+ * ===================================================================== */
+window.PFDemo = (() => {
+  'use strict';
+  const LSK = 'pf.demo.v1';
+  const CATS = ['Makan & Belanja Harian', 'Transportasi & BBM', 'Tagihan & Utilitas', 'Cicilan/KPR', 'Anak & Pendidikan', 'Kesehatan', 'Belanja & Rumah Tangga', 'Hiburan & Langganan', 'Asuransi', 'Sumbangan', 'Lain-lain', 'Gaji', 'Tunjangan & Bonus', 'Hasil Investasi', 'Pendapatan Lain', 'Transfer Antar Rekening'];
+  const BUDGETS = [5000000, 900000, 1500000, 0, 3300000, 1000000, 2500000, 1200000, 0, 400000, 800000];
+  const ACCOUNTS = [
+    { name: 'Payroll Savings', bank: 'Bank Mandiri', kind: 'Tabungan', nature: 'Aset', opening: 4200000 },
+    { name: 'Daily Savings', bank: 'BCA', kind: 'Tabungan', nature: 'Aset', opening: 9800000 },
+    { name: 'Digital Pockets', bank: 'Jago', kind: 'Tabungan', nature: 'Aset', opening: 6100000 },
+    { name: 'GoPay', bank: 'GoPay', kind: 'E-Wallet', nature: 'Aset', opening: 250000 },
+    { name: 'ShopeePay', bank: 'ShopeePay', kind: 'E-Wallet', nature: 'Aset', opening: 90000 },
+    { name: 'LinkAja', bank: 'LinkAja', kind: 'E-Wallet', nature: 'Aset', opening: 140000 },
+    { name: '6-Month Deposit', bank: 'Krom', kind: 'Deposito', nature: 'Aset', opening: 80000000 },
+    { name: 'Pension Fund', bank: 'DPLK', kind: 'Dana Pensiun', nature: 'Aset Non-Likuid', opening: 215000000 },
+    { name: 'Credit Card', bank: 'Bank Mandiri', kind: 'Kartu Kredit', nature: 'Liabilitas', opening: 0 },
+  ];
+  const SPEND = {
+    'Makan & Belanja Harian': [['Kopi', 18000, 32000], ['Makan siang', 25000, 60000], ['Sarapan', 12000, 25000], ['Indomaret', 15000, 90000], ['Makan malam', 40000, 180000]],
+    'Transportasi & BBM': [['Gocar', 22000, 65000], ['KRL', 3000, 8000], ['Pertamina', 150000, 350000], ['Parkir', 5000, 15000]],
+    'Belanja & Rumah Tangga': [['Superindo', 120000, 450000], ['Shopee', 60000, 350000], ['Laundry', 40000, 90000], ['Air minum & gas', 60000, 110000]],
+    'Hiburan & Langganan': [['Streaming', 54000, 54000], ['Bioskop', 50000, 120000]],
+    'Kesehatan': [['Apotek', 35000, 160000]],
+    'Sumbangan': [['Persembahan', 50000, 150000]],
+    'Lain-lain': [['Admin bank', 6500, 15000]],
+  };
+  const EWALLET = ['GoPay', 'ShopeePay', 'LinkAja'];
+
+  function rng(seed) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const pad = (n) => String(n).padStart(2, '0');
+  const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const id = () => Math.random().toString(16).slice(2, 14).padEnd(12, '0');
+
+  function generate() {
+    const r = rng(20261117);
+    const pick = (a) => a[Math.floor(r() * a.length)];
+    const between = (a, b) => Math.round((a + r() * (b - a)) / 500) * 500;
+    const out = [];
+    const end = new Date(); end.setHours(0, 0, 0, 0);
+    const start = new Date(end); start.setMonth(start.getMonth() - 3); start.setDate(1);
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      const day = iso(d);
+      if (d.getDate() === 25) {
+        out.push({ d: day, a: 'Payroll Savings', t: 'Masuk', c: 'Gaji', n: 'Gaji bulanan', m: 24500000, to: '' });
+        out.push({ d: day, a: 'Payroll Savings', t: 'Transfer', c: 'Transfer Antar Rekening', n: 'Pindah ke tabungan harian', m: 6000000, to: 'Daily Savings' });
+        out.push({ d: day, a: 'Daily Savings', t: 'Keluar', c: 'Anak & Pendidikan', n: 'Daycare', m: 3100000, to: '' });
+      }
+      if (d.getDate() === 3) out.push({ d: day, a: '6-Month Deposit', t: 'Masuk', c: 'Hasil Investasi', n: 'Net bunga deposito', m: 312000, to: '' });
+      if (d.getDate() === 6) out.push({ d: day, a: 'Payroll Savings', t: 'Keluar', c: 'Tagihan & Utilitas', n: 'Listrik', m: between(450000, 620000), to: '' });
+      if (d.getDate() === 8) out.push({ d: day, a: 'Daily Savings', t: 'Keluar', c: 'Tagihan & Utilitas', n: 'Internet', m: 385000, to: '' });
+      if ([1, 10, 19].includes(d.getDate())) EWALLET.forEach((w) => out.push({ d: day, a: 'Daily Savings', t: 'Transfer', c: 'Transfer Antar Rekening', n: `Top up ${w}`, m: 400000, to: w }));
+      const n = 1 + Math.floor(r() * 3.2);
+      for (let i = 0; i < n; i++) {
+        const cat = r() < 0.55 ? 'Makan & Belanja Harian' : pick(Object.keys(SPEND));
+        const [name, lo, hi] = pick(SPEND[cat]);
+        const acc = cat === 'Transportasi & BBM' && name === 'Gocar' ? 'GoPay' : r() < 0.4 ? pick(EWALLET) : pick(['Payroll Savings', 'Daily Savings', 'Digital Pockets']);
+        out.push({ d: day, a: acc, t: 'Keluar', c: cat, n: name, m: between(lo, hi), to: '' });
+      }
+    }
+    out.forEach((t, i) => { t.id = id(); t.row = 5 + i; });
+    return out;
+  }
+
+  function load() {
+    try { const s = JSON.parse(localStorage.getItem(LSK) || 'null'); if (s && s.tx) return s; } catch (e) { /* regenerate */ }
+    const s = { tx: generate() };
+    save(s);
+    return s;
+  }
+  function save(s) { try { localStorage.setItem(LSK, JSON.stringify(s)); } catch (e) { /* ignore */ } }
+  function reindex(s) { s.tx.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : a.row - b.row)); s.tx.forEach((t, i) => { t.row = 5 + i; }); }
+  function accounts(s) {
+    return ACCOUNTS.map((a) => {
+      let inc = 0, out = 0, tin = 0, tout = 0;
+      s.tx.forEach((t) => {
+        if (t.a === a.name && t.t === 'Masuk') inc += t.m;
+        if (t.a === a.name && t.t === 'Keluar') out += t.m;
+        if (t.t === 'Transfer' && t.to === a.name) tin += t.m;
+        if (t.t === 'Transfer' && t.a === a.name) tout += t.m;
+      });
+      const bal = a.nature === 'Liabilitas' ? a.opening + out - inc - (tin - tout) : a.opening + inc - out + tin - tout;
+      return { name: a.name, bank: a.bank, kind: a.kind, nature: a.nature, balance: bal };
+    });
+  }
+  const fail = (code, error) => Object.assign(new Error(error), { code });
+  const delay = () => new Promise((r) => setTimeout(r, 250 + Math.random() * 350));
+
+  function validate(p) {
+    const names = ACCOUNTS.map((a) => a.name), errs = [];
+    if (!['Masuk', 'Keluar', 'Transfer'].includes(p.type)) errs.push('Type is not valid');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date || '')) errs.push('Date is not valid');
+    if (!(Number(p.amount) > 0)) errs.push('Amount must be greater than 0');
+    if (!names.includes(p.account)) errs.push('Account is not listed');
+    if (p.type === 'Transfer' && (!names.includes(p.toAccount) || p.toAccount === p.account)) errs.push('Destination account is not valid');
+    if (p.type !== 'Transfer' && !CATS.includes(p.category)) errs.push('Category is not listed');
+    if (errs.length) throw fail('VALIDATION', errs.join('. '));
+    return { d: p.date, a: p.account, t: p.type, c: p.type === 'Transfer' ? 'Transfer Antar Rekening' : p.category, n: String(p.description || '').slice(0, 200), m: Math.round(Number(p.amount) * 100) / 100, to: p.type === 'Transfer' ? p.toAccount : '' };
+  }
+  const same = (a, b) => a.d === b.d && a.a === b.a && a.t === b.t && a.c === b.c && a.n === b.n && (a.to || '') === (b.to || '') && Math.abs(a.m - b.m) < 0.005;
+
+  async function handle(action, p, key) {
+    await delay();
+    if (window.PF_DEMO_OFFLINE) throw fail('NETWORK', 'Cannot reach the server'); // lets you try offline mode
+    if (String(key || '').toUpperCase() !== 'DEMO') throw fail('UNAUTHORIZED', 'Access key is not valid');
+    const s = load();
+    if (action === 'ping') return { ok: true, version: 'demo', spreadsheet: 'Demo spreadsheet' };
+    if (action === 'bootstrap') {
+      return {
+        ok: true,
+        meta: { spreadsheet: 'Demo spreadsheet (sample data)', timeZone: 'Asia/Jakarta', serverTime: new Date().toISOString(), version: 'demo', security: { failedAttempts: 0 } },
+        accounts: accounts(s),
+        categories: { all: CATS, expense: CATS.slice(0, 11), income: CATS.slice(11, 15), transfer: 'Transfer Antar Rekening' },
+        budgets: CATS.slice(0, 11).map((c, i) => ({ category: c, amount: BUDGETS[i] })),
+        transactions: s.tx.map((t) => Object.assign({}, t)),
+        issues: [],
+      };
+    }
+    if (action === 'add') {
+      const existing = s.tx.find((t) => t.id === p.id);
+      if (existing) return { ok: true, duplicate: true, tx: existing, accounts: accounts(s) };
+      const tx = Object.assign({ id: p.id || id(), row: 0 }, validate(p));
+      const after = s.tx.filter((t) => t.d <= tx.d).length;
+      s.tx.splice(after, 0, tx); s.tx.forEach((t, i) => { t.row = 5 + i; });
+      save(s);
+      return { ok: true, tx: Object.assign({}, tx), accounts: accounts(s) };
+    }
+    if (action === 'update' || action === 'delete') {
+      const i = s.tx.findIndex((t) => t.id === p.id);
+      if (i < 0) throw fail('NOT_FOUND', 'This transaction no longer exists in the spreadsheet');
+      if (p.expected && !same(s.tx[i], p.expected)) throw fail('CONFLICT', 'This transaction was changed in the spreadsheet after you opened it');
+      if (action === 'delete') { s.tx.splice(i, 1); reindex(s); save(s); return { ok: true, id: p.id, accounts: accounts(s) }; }
+      Object.assign(s.tx[i], validate(p));
+      reindex(s); save(s);
+      return { ok: true, tx: Object.assign({}, s.tx.find((t) => t.id === p.id)), accounts: accounts(s) };
+    }
+    throw fail('BAD_REQUEST', 'Unknown action');
+  }
+  return { handle };
+})();
