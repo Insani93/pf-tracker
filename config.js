@@ -4,7 +4,7 @@
 window.PF_CONFIG = {
   // 1) Paste your Apps Script Web App URL here (it ends with /exec).
   //    Type 'DEMO' instead to try the app with sample data.
-  API_URL: 'PASTE_YOUR_WEB_APP_URL_HERE',
+  API_URL: 'https://script.google.com/macros/s/AKfycbyDXjyDf7HSDlqm6zhlvgZ-xl9jRjTIN3AVTEzBsMdRxHDyGwgV1RljWDSBoJWiQqD0uA/exec',
 
   // 2) Name shown in the greeting (can also be changed in Settings).
   DISPLAY_NAME: 'Arif',
