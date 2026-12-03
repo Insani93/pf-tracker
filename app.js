@@ -1,12 +1,12 @@
 /* =====================================================================
- *  PF Tracker — app.js  (v1.0.0)
+ *  MonMa (formerly PF Tracker) — app.js  (v1.2.1)
  *  Mobile-first PWA that reads/writes the "Transaksi" sheet through
  *  the Apps Script API. No build step, no framework.
  * ===================================================================== */
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.1';
   const CFG = Object.assign(
     { API_URL: '', DISPLAY_NAME: '', DEFAULT_CYCLE_START_DAY: 25, AUTO_LOCK_MINUTES: 5 },
     window.PF_CONFIG || {}
@@ -17,7 +17,8 @@
   const TYPE_LABEL = { [T_IN]: 'Income', [T_OUT]: 'Expense', [T_TR]: 'Transfer' };
   const LS = { vault: 'pf.vault', cache: 'pf.cache', outbox: 'pf.outbox', prefs: 'pf.prefs', fails: 'pf.pinFails' };
   const PIN_LEN = 6, PIN_MAX_FAILS = 10, PBKDF2_ITER = 210000;
-  const COLORS = { ink: '#161616', income: '#0E8F6E', expense: '#E0451F', transfer: '#F2B800', grid: '#E6E0D4', axis: '#67635B', avg: '#161616' };
+  const COLORS = { ink: '#1C1E1D', income: '#2D6A4F', expense: '#1C1E1D', transfer: '#96BCA6', grid: '#EFEBE4', axis: '#6F726E', avg: '#2D6A4F', warn: '#D97757' };
+  const FONT_STACK = "'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif";
   const KIND_ORDER = ['Tabungan', 'Giro', 'Deposito', 'E-Wallet', 'Investasi', 'Dana Pensiun', 'BPJS', 'Kartu Kredit', 'Pinjaman'];
   const KIND_LABEL = { Tabungan: 'Savings', Giro: 'Current accounts', Deposito: 'Time deposits', 'E-Wallet': 'E-wallets', Investasi: 'Investments', 'Dana Pensiun': 'Pension funds', BPJS: 'BPJS', 'Kartu Kredit': 'Credit cards', Pinjaman: 'Loans' };
   const REDUCED_MOTION = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -50,19 +51,22 @@
     chevron: '<path d="m9.5 6 6 6-6 6"/>',
     up: '<path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/>',
     down: '<path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/>',
+    repeat: '<path d="M4 10.5V9a3 3 0 0 1 3-3h12l-3-3"/><path d="M20 13.5V15a3 3 0 0 1-3 3H5l3 3"/>',
+    coffee: '<path d="M4.5 9.5h12v4.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z"/><path d="M16.5 11h1.5a2.5 2.5 0 0 1 0 5h-1.7"/><path d="M8.5 3.5v2.5M12.5 3.5v2.5"/>',
     logo: '<path d="M4 20.5h16"/><path d="m4.5 15.5 4.5-4.5 3.5 3L19.5 7"/><circle cx="19.5" cy="7" r="1.2" fill="currentColor"/>',
   };
   const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
-  // Bauhaus type symbols: expense = red square, income = green circle, transfer = yellow triangle
-  function shape(type, size = 12) {
-    if (type === 'Masuk') return `<svg class="shape" width="${size}" height="${size}" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5.5" fill="${COLORS.income}"/></svg>`;
-    if (type === 'Transfer') return `<svg class="shape" width="${size + 1}" height="${size}" viewBox="0 0 13 12" aria-hidden="true"><polygon points="6.5,0.8 12.4,11.3 0.6,11.3" fill="${COLORS.transfer}" stroke="${COLORS.ink}" stroke-width="1.2"/></svg>`;
-    return `<svg class="shape" width="${size}" height="${size}" viewBox="0 0 12 12" aria-hidden="true"><rect x="0.5" y="0.5" width="11" height="11" fill="${COLORS.expense}"/></svg>`;
+  // Type marker: small tactile dot (sage = income, charcoal = expense, light sage = transfer). Labels always accompany it.
+  function shape(type) {
+    const k = type === 'Masuk' ? 'in' : type === 'Transfer' ? 'tr' : 'out';
+    return `<i class="tdot tdot--${k}" aria-hidden="true"></i>`;
   }
-  // App mark: a green coin (Rp) in a Bauhaus composition with the expense square and transfer triangle
-  const logoSVG = () => `<svg viewBox="0 0 100 100" role="img" aria-label="PF Tracker"><rect width="100" height="100" fill="#EDE8DE"/><polygon points="70,10 92,48 48,48" fill="${COLORS.transfer}"/><rect x="54" y="54" width="36" height="36" fill="${COLORS.expense}"/><circle cx="42" cy="56" r="30" fill="${COLORS.income}" stroke="${COLORS.ink}" stroke-width="4"/><text x="42" y="65.5" text-anchor="middle" font-family="Jost, Futura, sans-serif" font-weight="600" font-size="25" fill="#fff">Rp</text></svg>`;
-  function bauhausMark(size = 54) {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 54 54" aria-hidden="true"><circle cx="18" cy="20" r="14" fill="${COLORS.income}"/><rect x="26" y="26" width="24" height="24" fill="${COLORS.expense}"/><polygon points="6,50 17,32 28,50" fill="${COLORS.transfer}" stroke="${COLORS.ink}" stroke-width="1.5"/></svg>`;
+  // App mark: MonMa "rising M" (same drawing as the home-screen icon)
+  const logoSVG = () => `<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MonMa"><defs> <linearGradient id="lgt" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECE7DF"/></linearGradient> <linearGradient id="lgs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4C8669"/><stop offset="1" stop-color="#22513C"/></linearGradient> <filter id="lgf" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="1.4" dy="2.6" stdDeviation="2.2" flood-color="#6B5A3E" flood-opacity=".35"/></filter></defs> <rect width="100" height="100" rx="24" fill="url(#lgt)"/><rect x=".75" y=".75" width="98.5" height="98.5" rx="23.3" fill="none" stroke="#E2DCD2" stroke-width="1.5"/> <g transform="translate(50 50) scale(1) translate(-50 -50)"><g filter="url(#lgf)" fill="none" stroke="url(#lgs)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"> <path d="M25 76V47L47 64L74 33V76"/><path d="M61 30.5L74 28.5L76.5 41.5"/></g> <path d="M25 76V47L47 64L74 33" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(-1.5 -2)"/></g></svg>`;
+  function coinMark(size = 54) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 54 54" aria-hidden="true"><defs><linearGradient id="cm-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E7EFEA"/></linearGradient></defs>
+      <circle cx="28" cy="29" r="22" fill="#2D6A4F" opacity=".16"/><circle cx="27" cy="27" r="22" fill="url(#cm-g)" stroke="#BDD5C7" stroke-width="1.5"/>
+      <text x="27" y="33" text-anchor="middle" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-weight="800" font-size="16" fill="#2D6A4F">Rp</text></svg>`;
   }
 
   /* ---------------------------------------------------------------- helpers */
@@ -125,7 +129,7 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
   };
   const prefs = Object.assign(
-    { cycleStart: Number(CFG.DEFAULT_CYCLE_START_DAY) || 25, autoLock: Number(CFG.AUTO_LOCK_MINUTES) || 5, name: CFG.DISPLAY_NAME || '', lastAcc: {}, lastTo: '' },
+    { cycleStart: Number(CFG.DEFAULT_CYCLE_START_DAY) || 25, autoLock: Number(CFG.AUTO_LOCK_MINUTES) || 5, name: CFG.DISPLAY_NAME || '', lastAcc: {}, lastTo: '', paretoBy: 'account' },
     JSON.parse(store.get(LS.prefs) || '{}')
   );
   prefs.cycleStart = Math.min(28, Math.max(1, Number(prefs.cycleStart) || 1));
@@ -162,10 +166,10 @@
     period: { mode: 'month', from: '', to: '' },
     trend: 'daily',
     hist: { q: '', type: 'all', cat: '', acc: '', from: '', to: '', limit: 60 },
-    syncing: false, flushing: false, lastSync: 0, hiddenAt: 0, charts: {}, startAdd: false,
+    syncing: false, flushing: false, lastSync: 0, hiddenAt: 0, charts: {}, startAdd: false, recAll: false,
   };
-  let MEMO = null;
-  const invalidate = () => { MEMO = null; };
+  let MEMO = null, AMEMO = null;
+  const invalidate = () => { MEMO = null; AMEMO = null; };
 
   async function saveCache() {
     if (!S.cryptoKey || !S.data) return;
@@ -533,7 +537,7 @@
       <p class="period-sub">${esc(P.sub)}${meta.open && meta.total > 1 ? ` · day ${meta.elapsed} of ${meta.total}` : ''}</p></div>`;
   }
   function emptyState(title, text, action) {
-    return `<div class="empty"><div class="empty-ic">${bauhausMark()}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action || ''}</div>`;
+    return `<div class="empty"><div class="empty-ic">${coinMark()}</div><h3>${esc(title)}</h3><p>${esc(text)}</p>${action || ''}</div>`;
   }
   const addBtn = (label = 'Add transaction') => `<button class="btn btn-primary btn-sm" type="button" data-action="add">${icon('plus', 'ic-sm')} ${esc(label)}</button>`;
   function skeleton(title) {
@@ -545,7 +549,7 @@
   function txMeta(t) {
     if (t.failed) return `${icon('alert', 'ic-xs')}<span>Not saved — tap to fix</span>`;
     if (t.pending) return `${icon('clock', 'ic-xs')}<span>Waiting to sync</span>`;
-    if (t.t === T_TR) return `<span>${esc(t.a)} → ${esc(t.to)}</span>`;
+    if (t.t === T_TR) return `<span>${esc(t.a)} to ${esc(t.to)}</span>`;
     return `<span>${t.n ? `${esc(t.c)} · ` : ''}${esc(t.a)}</span>`;
   }
   function txAmt(t) {
@@ -554,7 +558,7 @@
     return { cls: '', txt: rp(-t.m) };
   }
   function txIcon(t) {
-    if (t.t === T_TR) return `<span class="tx-ic tx-ic--tr"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><polygon points="18,4 33,32 3,32" fill="${COLORS.transfer}" stroke="${COLORS.ink}" stroke-width="2"/></svg></span>`;
+    if (t.t === T_TR) return `<span class="tx-ic tx-ic--tr">${icon('transfer', 'ic-sm')}</span>`;
     return `<span class="tx-ic ${t.t === T_IN ? 'tx-ic--in' : ''}">${esc((t.c || '?').trim().charAt(0).toUpperCase())}</span>`;
   }
   function txRow(t) {
@@ -568,12 +572,228 @@
   VIEWS.home = () => {
     if (!S.data) return skeleton(greeting());
     const P = periodRange(), s = summarize(allTx(), P.from, P.to);
-    return `${topbar(greeting(), { settings: true })}${banners()}${periodControl(P)}
-      ${heroCard(P, s)}${trendCard(P)}${categoryCard(P, s)}${recentCard()}`;
+    return `${topbar(greeting(), { settings: true })}${banners()}
+      ${assetsHero()}${paretoCard()}${projectionCard()}${budgetWatchCard()}
+      <h2 class="section-h">Cash flow</h2>${periodControl(P)}
+      ${flowCard(P, s)}${trendCard(P)}${categoryCard(P, s)}${recentCard()}`;
   };
-  AFTER.home = () => drawTrend();
+  AFTER.home = () => { drawProjection(); drawTrend(); };
 
-  function heroCard(P, s) {
+  /* ----- analytics (computed on the phone from the bootstrap data; cached until the data changes) */
+  function analytics() {
+    if (AMEMO) return AMEMO;
+    const A = window.PFAnalytics;
+    if (!A || !S.data) return null;
+    const t = today();
+    try {
+      const data = { accounts: S.data.accounts, budgets: S.data.budgets, transactions: S.data.transactions };
+      const R = A.recurring(data.transactions, t);
+      const P = A.project(data, t, { recurring: R });
+      const cyc = cycleRangeOf(t);
+      AMEMO = { A, R, P, cyc, B: A.budgetOutlook(data, t, cyc, P), today: t };
+    } catch (e) {
+      console.error('analytics', e);
+      AMEMO = { error: e };
+    }
+    return AMEMO;
+  }
+
+  /* ----- total assets */
+  function assetsHero() {
+    const A = window.PFAnalytics;
+    if (!A) return '';
+    const as = A.assets(S.data.accounts, 'account');
+    return `<section class="hero" aria-label="Total assets">
+      <div class="hero-top"><span class="hero-label">Total assets</span><button class="pchip" type="button" data-nav="accounts">${plural(S.data.accounts.length, 'account', 'accounts')}</button></div>
+      <div class="hero-value">${as.total < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(as.total)))}</div>
+      <p class="hero-sub">Net worth after what you owe <b>${rp(as.netWorth)}</b></p>
+      <div class="tray"><div><span>Liquid</span><b>${rpShort(as.liquid)}</b></div><div><span>Non-liquid</span><b>${rpShort(as.nonLiquid)}</b></div><div><span>Owed</span><b>${rpShort(as.liab)}</b></div></div>
+    </section>`;
+  }
+
+  /* ----- pareto: where the assets sit */
+  const PARETO_BY = [['account', 'Account'], ['kind', 'Type'], ['bank', 'Bank']];
+  const PARETO_NOUN = { account: 'accounts', kind: 'types', bank: 'banks' };
+  const RAMP = ['#1D4734', '#2D6A4F', '#3E7A5E', '#528A6F', '#689B81', '#80AC94', '#99BDA8', '#B2CDBC'];
+  function paretoCard() {
+    const A = window.PFAnalytics;
+    if (!A) return '';
+    const by = PARETO_NOUN[prefs.paretoBy] ? prefs.paretoBy : 'account';
+    const as = A.assets(S.data.accounts, by);
+    const head = `<div class="card-head"><h2 class="card-title">Where it sits</h2>
+      <div class="mini-seg" role="group" aria-label="Group assets by">${PARETO_BY.map(([k, l]) => `<button type="button" data-action="pareto-by" data-v="${k}" aria-pressed="${by === k}">${l}</button>`).join('')}</div></div>`;
+    if (!as.rows.length) return `<section class="card">${head}${emptyState('No asset balances yet', 'Balances come from Saldo Final in sheet Rekening.')}</section>`;
+    const label = (k) => (by === 'kind' ? KIND_LABEL[k] || k : k);
+    const flags = by === 'bank' ? A.lpsFlags(S.data.accounts) : new Map();
+    let n = Math.min(as.rows.length, Math.max(6, Math.min(as.n80, 8)));
+    if (as.rows.length - n === 1) n += 1;                       // never fold a single leftover row
+    const shown = as.rows.slice(0, n), rest = as.rows.slice(n);
+    const bar = (left, share, bg) => `<div class="groove" aria-hidden="true"><i class="done" style="width:${(left * 100).toFixed(2)}%"></i>
+        <i class="pseg" style="left:${(left * 100).toFixed(2)}%;width:${(share * 100).toFixed(2)}%;background:${bg}"></i><i class="t80"></i></div>`;
+    let prev = 0;
+    const rows = shown.map((r, i) => {
+      const left = prev; prev = r.cum;
+      const f = flags.get(r.key);
+      const note = !f ? '' : f.type === 'non-bank'
+        ? `<p class="lps">${icon('alert', 'ic-xs')}<span>Not a bank, so the LPS deposit guarantee doesn’t apply</span></p>`
+        : `<p class="lps">${icon('alert', 'ic-xs')}<span>Deposits of ${rpShort(f.deposits)} are ${rpShort(f.over)} above the Rp2 billion LPS limit</span></p>`;
+      return `<div class="prow"><div class="prow-top"><span class="pname">${esc(label(r.key))}${by !== 'bank' && r.illiquidShare > 0.5 ? '<em>Non-liquid</em>' : ''}</span>
+          <span class="pval">${rpShort(r.value)}<b>${pct(r.share, r.share < 0.1 ? 1 : 0)}</b></span></div>
+        ${bar(left, r.share, `linear-gradient(90deg, ${RAMP[Math.min(i, 6)]}, ${RAMP[Math.min(i + 1, 7)]})`)}${note}</div>`;
+    }).join('');
+    const restV = sum(rest, (r) => r.value);
+    const restFlags = rest.filter((r) => flags.has(r.key)).map((r) => label(r.key));
+    const other = rest.length ? `<div class="prow"><div class="prow-top"><span class="pname pname--muted">${plural(rest.length, `other ${PARETO_NOUN[by].slice(0, -1)}`, `other ${PARETO_NOUN[by]}`)}</span>
+          <span class="pval">${rpShort(restV)}<b>${pct(1 - prev, 1)}</b></span></div>${bar(prev, Math.max(0.006, 1 - prev), 'linear-gradient(90deg, #CFC8BB, #BBB4A7)')}
+        ${restFlags.length ? `<p class="lps">${icon('alert', 'ic-xs')}<span>Check LPS cover for ${esc(restFlags.join(', '))}</span></p>` : ''}</div>` : '';
+    const top = as.rows[0];
+    const lede = as.groups === 1 ? `All of it sits in <b>${esc(label(top.key))}</b>.`
+      : `<b>${as.n80} of ${as.groups} ${PARETO_NOUN[by]}</b> hold 80% of your assets. The largest, ${esc(label(top.key))}, holds ${pct(top.share)}.`;
+    const foot = by === 'bank'
+      ? '<p class="axis-note">LPS guarantees up to Rp2 billion per depositor per bank for savings, current accounts and time deposits, as long as the interest you receive is not above the LPS guarantee rate. Interest rates aren’t in your sheet, so check those yourself.</p>'
+      : '<p class="axis-note">Each bar starts where the previous one ends, so together they reach 100%. The notch marks 80%.</p>';
+    return `<section class="card">${head}<p class="lede">${lede}</p><div class="prows">${rows}${other}</div>
+      <div class="axis80" aria-hidden="true"><span>0%</span><span class="a80">80%</span><span>100%</span></div>${foot}</section>`;
+  }
+
+  /* ----- 30-day projection */
+  function projectionCard() {
+    const X = analytics();
+    if (!X || X.error) return '';
+    const P = X.P;
+    const head = `<div class="card-head"><div><h2 class="card-title">Next 30 days</h2><p class="card-sub">Projected liquid balance, ${esc(fmtD(addDays(P.today, 1)))} – ${esc(fmtD(P.end))}</p></div>
+      <button class="icon-btn icon-btn--sm" type="button" data-action="proj-how" aria-label="How the projection works">${icon('info', 'ic-sm')}</button></div>`;
+    const firstTx = S.data.transactions.reduce((m, t) => (t.d < m ? t.d : m), P.today);
+    if (daysBetween(firstTx, P.today) < 21) return `<section class="card">${head}${emptyState('Not enough history yet', 'The projection needs about 3 weeks of transactions to learn your spending pattern.')}</section>`;
+    const lowNote = P.lowest ? (() => {
+      if (P.lowest.v < 0) return `<div class="callout callout--warn">${icon('alert', 'ic-sm')}<span>Your liquid balance may drop below zero around <b>${esc(fmtD(P.lowest.d))}</b>. Lowest point about <b>${rpShort(P.lowest.v)}</b>.</span></div>`;
+      const nx = P.events.find((e) => e.d > P.lowest.d && e.amount > 0);
+      return `<div class="callout">${icon('calendar', 'ic-sm')}<span>Tightest day is <b>${esc(fmtD(P.lowest.d))}</b> at about <b>${rpShort(P.lowest.v)}</b>${nx ? `, just before ${esc(nx.label)} on ${esc(fmtD(nx.d))}` : ''}.</span></div>`;
+    })() : '';
+    const big = P.events.filter((e) => Math.abs(e.amount) >= 250000);
+    const evs = big.slice(0, 5).map((e) => `<div class="ev"><span class="ev-d">${esc(fmtD(e.d))}</span><span class="ev-n">${esc(e.label)}</span><span class="ev-a ${e.amount > 0 ? 'is-in' : ''}">${e.amount > 0 ? '+' : ''}${rpShort(e.amount)}</span></div>`).join('');
+    const smaller = P.events.length - Math.min(5, big.length);
+    return `<section class="card" aria-label="30-day projection">${head}
+      <div class="proj-big"><span class="v">${rpShort(P.endMid)}</span><span class="k">expected on ${esc(fmtD(P.end))}</span></div>
+      <p class="range">Likely between ${rpShort(P.endLow)} and ${rpShort(P.endHigh)}</p>
+      <div class="tray tray--flows"><div><span>Coming in</span><b class="is-in">${P.income ? '+' : ''}${rpShort(P.income)}</b></div><div><span>Going out</span><b>${rpShort(-P.out.p50)}</b></div>
+        <div><span>Net</span><b class="${P.net < 0 ? 'is-neg' : ''}">${P.net > 0 ? '+' : ''}${rpShort(P.net)}</b></div></div>
+      <div class="chart-box chart-box--proj"><canvas id="proj-canvas" role="img" aria-label="Liquid balance, last 30 days and projected next 30 days"></canvas></div>
+      <div class="legend"><span class="lg"><i class="lg-line"></i>Actual</span><span class="lg"><i class="lg-line lg-line--dash"></i>Projected</span><span class="lg"><i class="lg-band"></i>Likely range</span><span class="lg"><i class="lg-pay"></i>Income</span></div>
+      ${lowNote}
+      ${evs ? `<div class="events">${evs}</div>${smaller > 0 ? `<p class="muted small">Plus ${plural(smaller, 'smaller scheduled item', 'smaller scheduled items')}.</p>` : ''}` : ''}
+      <details class="table-toggle"><summary>Show as table</summary><div id="proj-table"></div></details>
+      <p class="method">Built from ${plural(P.method.recurring, 'recurring item', 'recurring items')} on their next dates, plus ${NF.format(P.method.sims)} simulations of your everyday spending over the last ${P.method.histDays} days. Irregular income is left out. <button class="link link--inline" type="button" data-action="proj-how">How it works</button></p>
+    </section>`;
+  }
+  function drawProjection() {
+    const box = $('#proj-canvas');
+    const X = analytics();
+    if (!box || !X || X.error) return;
+    const P = X.P;
+    const table = $('#proj-table');
+    if (table) {
+      const pick = P.days.filter((d) => d.k % 5 === 0 || d.k === P.horizon || (P.lowest && d.d === P.lowest.d));
+      table.innerHTML = `<table class="dtable"><thead><tr><th>Date</th><th>Expected</th><th>Likely range</th></tr></thead><tbody>${pick.map((d) => `<tr><td>${esc(fmtD(d.d, { dow: true }))}</td><td>${rp(d.mid)}</td><td>${rpShort(d.low)} – ${rpShort(d.high)}</td></tr>`).join('')}</tbody></table>`;
+    }
+    if (!window.Chart) { box.parentElement.innerHTML = '<div class="chart-empty">Chart library didn’t load. Reopen the app while online once.</div>'; return; }
+    const past = P.past, fut = P.days.slice(1), nP = past.length;
+    const labels = past.map((p) => p.d).concat(fut.map((d) => d.d));
+    const join = (arr) => past.map((_, i) => (i === nP - 1 ? past[i].v : null)).concat(arr);
+    const actual = past.map((p) => p.v).concat(fut.map(() => null));
+    const mid = join(fut.map((d) => d.mid)), lo = join(fut.map((d) => d.low)), hi = join(fut.map((d) => d.high));
+    const incDays = new Set(P.events.filter((e) => e.amount > 0).map((e) => e.d));
+    const pay = labels.map((d, i) => (i >= nP && incDays.has(d) ? mid[i] : null));
+    const pastIn = new Set(S.data.transactions.filter((t) => t.t === T_IN && t.m >= 1000000 && t.d > past[0].d && t.d <= P.today).map((t) => t.d));
+    labels.forEach((d, i) => { if (i < nP && pastIn.has(d)) pay[i] = actual[i]; });
+    const ticks = new Set();
+    for (let i = 0; i < labels.length; i += 14) if (labels.length - 1 - i >= 8) ticks.add(i);
+    ticks.add(labels.length - 1);
+    const short = (iso) => { const d = dateOf(iso); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+    const todayLine = {
+      id: 'todayLine',
+      afterDraw(c) {
+        const x = c.scales.x.getPixelForValue(nP - 1), { top, bottom } = c.chartArea, g = c.ctx;
+        g.save(); g.strokeStyle = '#B9B3A8'; g.setLineDash([2, 3]); g.lineWidth = 1;
+        g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom); g.stroke(); g.setLineDash([]);
+        g.fillStyle = '#545854'; g.font = `600 11px ${FONT_STACK}`; g.textAlign = 'center'; g.fillText('Today', x, top - 5); g.restore();
+      },
+    };
+    const base = chartBase();
+    base.layout = { padding: { top: 16, right: 2 } };
+    base.scales.y.beginAtZero = false;
+    base.scales.y.position = 'right';
+    base.scales.x.ticks = Object.assign(base.scales.x.ticks, { autoSkip: false, maxTicksLimit: undefined, callback: (v, i) => (ticks.has(i) ? short(labels[i]) : '') });
+    base.plugins.tooltip.filter = (it) => it.datasetIndex >= 2 && it.raw !== null;
+    base.plugins.tooltip.callbacks = {
+      title: (items) => fmtD(labels[items[0].dataIndex], { dow: true, year: true }),
+      label: (c) => {
+        const i = c.dataIndex;
+        if (c.datasetIndex === 2) return ` Balance ${rp(c.raw)}`;
+        if (c.datasetIndex === 3) return i === nP - 1 ? null : ` Expected ${rp(c.raw)} (likely ${rpShort(lo[i])} – ${rpShort(hi[i])})`;
+        if (c.datasetIndex === 4) { const ev = P.events.filter((e) => e.d === labels[i] && e.amount > 0).map((e) => e.label); return ev.length ? ` ${ev.join(', ')}` : ' Income'; }
+        return null;
+      },
+    };
+    const fadeInk = (ctx) => { const a = ctx.chart.chartArea; if (!a) return 'transparent'; const gr = ctx.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom); gr.addColorStop(0, 'rgba(28,30,29,.09)'); gr.addColorStop(1, 'rgba(28,30,29,0)'); return gr; };
+    S.charts.proj = new Chart(box.getContext('2d'), {
+      type: 'line',
+      data: { labels, datasets: [
+        { data: lo, borderWidth: 0, pointRadius: 0, pointHitRadius: 0, fill: false },
+        { data: hi, borderWidth: 0, pointRadius: 0, pointHitRadius: 0, fill: '-1', backgroundColor: 'rgba(110,159,132,.28)' },
+        { data: actual, borderColor: COLORS.ink, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.2, fill: 'start', backgroundColor: fadeInk },
+        { data: mid, borderColor: COLORS.income, borderWidth: 2.2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4, tension: 0.2 },
+        { data: pay, showLine: false, pointRadius: 5, pointHoverRadius: 6, pointBackgroundColor: COLORS.income, pointBorderColor: '#fff', pointBorderWidth: 2 },
+      ] },
+      options: base,
+      plugins: [todayLine],
+    });
+  }
+  function openProjectionHow() {
+    const X = analytics();
+    if (!X || X.error) return;
+    const P = X.P, m = P.method;
+    const one = m.oneOffs.slice(0, 5).map((t) => `<li>${esc(fmtD(t.d))}: ${esc(t.n || t.c)}, ${rp(t.m)}</li>`).join('');
+    openSheet(`<h2 class="sheet-title">How the projection works</h2>
+      <div class="prose">
+        <p><b>Starting point.</b> ${rp(P.start)}: every account marked <i>Aset</i> in sheet Rekening, minus what you owe on accounts marked <i>Liabilitas</i> (Saldo Final). Transfers between these accounts don’t change it.</p>
+        <p><b>Recurring items.</b> ${plural(m.recurring, 'pattern', 'patterns')} from the last 6 months (listed in Insights) are placed on their next dates at their usual amount, the median of the last 3 times.</p>
+        <p><b>Everyday spending.</b> Each future day borrows a real day from your last ${m.histDays} days that fell on the same weekday. This runs ${NF.format(m.sims)} times. The dashed line is the middle result; the shaded band covers 8 out of 10 runs.</p>
+        <p><b>Left out on purpose.</b> Income that doesn’t repeat, like bonuses or refunds, so the estimate stays on the safe side.${m.oneOffs.length ? ` Also ${plural(m.oneOffs.length, 'one-off purchase', 'one-off purchases')} above ${rp(m.oneOffCap)}, so they aren’t repeated:</p><ul>${one}</ul><p>` : ''}</p>
+        <p class="muted">This is an estimate, not a bookkeeping figure. It updates every time the app syncs.</p>
+      </div>
+      <div class="sheet-actions sheet-actions--one"><button class="btn btn-primary" type="button" data-action="sheet-close">Got it</button></div>`);
+  }
+
+  /* ----- budget watch */
+  function budgetRow(b, cyc) {
+    const scale = Math.max(b.projected, b.budget, 1) * 1.08;
+    const risk = b.status === 'over' || b.status === 'will-exceed';
+    const w = (v) => `${Math.max(0, Math.min(100, (v / scale) * 100)).toFixed(1)}%`;
+    const note = b.status === 'over' ? `${icon('alert', 'ic-xs')}<span>Already over by ${rpShort(b.spent - b.budget)}</span>`
+      : b.status === 'will-exceed' ? `${icon('alert', 'ic-xs')}<span>On track to go over by ${rpShort(b.projected - b.budget)}</span>`
+      : b.status === 'close' ? `<span>${pct(b.ratio)} of budget by ${esc(fmtD(cyc.to))}${b.fixedShare > 0.5 ? ', mostly a fixed bill' : ''}</span>`
+      : `${icon('check', 'ic-xs')}<span>${rpShort(b.budget - b.projected)} left at this pace</span>`;
+    return `<div class="brow"><div class="brow-top"><span class="brow-name">${esc(b.category)}</span><span class="brow-val">${rpShort(b.projected)} of ${rpShort(b.budget)}</span></div>
+      <div class="bgroove" aria-hidden="true"><i class="proj ${risk ? 'is-risk' : ''}" style="left:${w(b.spent)};width:${w(Math.max(0, b.projected - b.spent))}"></i>
+        <i class="spent" style="width:${b.spent > 0 ? `max(8px, ${w(b.spent)})` : '0'}"></i><i class="limit" style="left:${w(b.budget)}"></i></div>
+      <div class="brow-st ${risk ? 'st--crit' : b.status === 'ok' ? 'st--good' : ''}">${note}</div></div>`;
+  }
+  function budgetWatchCard() {
+    const X = analytics();
+    if (!X || X.error || !X.B.length) return '';
+    const risk = X.B.filter((b) => b.status === 'over' || b.status === 'will-exceed');
+    const close = X.B.filter((b) => b.status === 'close');
+    const head = `<div class="card-head"><div><h2 class="card-title">Budget watch</h2><p class="card-sub">Where each budget lands by ${esc(fmtD(X.cyc.to))} at your current pace</p></div>
+      ${risk.length ? `<span class="warn-badge">${icon('alert', 'ic-xs')}${risk.length} at risk</span>` : ''}</div>`;
+    if (!risk.length && !close.length) return `<section class="card">${head}<p class="ok-line">${icon('check', 'ic-sm')}<span>All ${plural(X.B.length, 'budget', 'budgets')} are on track for this cycle.</span></p></section>`;
+    const list = risk.concat(close);
+    return `<section class="card ${risk.length ? 'card--warn' : ''}">${head}${list.slice(0, 4).map((b) => budgetRow(b, X.cyc)).join('')}
+      <button class="link" type="button" data-nav="insights">${list.length > 4 ? `See all ${list.length} in Insights` : 'See every budget in Insights'}</button></section>`;
+  }
+
+  /* ----- cash flow for the selected period */
+  function flowCard(P, s) {
     const meta = periodMeta(P);
     const budgetTotal = sum(S.data.budgets, (b) => b.amount);
     let chip = '';
@@ -583,43 +803,22 @@
       const tp = meta.elapsed / meta.total, bp = s.exp / budgetTotal;
       const st = bp > 1 ? 'crit' : bp > tp ? 'warn' : 'good';
       const msg = bp > 1 ? `Over the monthly budget by ${rp(s.exp - budgetTotal)}.`
-        : bp > tp ? `Spending is ahead of budget pace — ${rp(budgetTotal - s.exp)} left for ${plural(meta.total - meta.elapsed, 'day', 'days')}.`
+        : bp > tp ? `Spending is ahead of budget pace: ${rp(budgetTotal - s.exp)} left for ${plural(meta.total - meta.elapsed, 'day', 'days')}.`
         : `On pace. ${rp(budgetTotal - s.exp)} of budget left this month.`;
       pace = `<div class="pace">
         <div class="pace-line"><span>Month elapsed</span><b>${pct(tp)}</b></div>
         <div class="track track--time"><i style="width:${Math.min(100, tp * 100)}%"></i></div>
-        <div class="pace-line"><span>Budget used · ${rpShort(s.exp)} of ${rpShort(budgetTotal)}</span><b>${pct(bp)}</b></div>
-        <div class="track ${st === 'good' ? '' : `track--${st}`}"><i style="width:${Math.min(100, bp * 100)}%"></i></div>
+        <div class="pace-line"><span>Budget used, ${rpShort(s.exp)} of ${rpShort(budgetTotal)}</span><b>${pct(bp)}</b></div>
+        <div class="track track--${st}"><i style="width:${Math.min(100, bp * 100)}%"></i></div>
         <p class="pace-note st--${st}">${icon(st === 'good' ? 'check' : 'alert', 'ic-sm')}<span>${esc(msg)}</span></p></div>`;
     }
-    return `<section class="hero" aria-label="Summary for ${esc(P.sub)}">
-      <div class="hero-main">
-        <div class="hero-top"><span class="hero-label">Net cash flow</span></div>
-        <div class="hero-value">${s.net < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(s.net)))}</div>
-        <div class="hero-split">
-          <div class="split split--in"><div class="split-k">${shape(T_IN, 11)}Income</div><div class="split-v">${rp(s.inc)}</div></div>
-          <div class="split split--out"><div class="split-k">${shape(T_OUT, 11)}Expense</div><div class="split-v">${rp(s.exp)}</div></div>
-        </div>
-        ${chip ? `<span class="hero-chip">${chip}</span>` : ''}
-      </div>
-      <div class="hero-art">${heroArt(s.inc, s.exp)}</div>${pace}</section>`;
-  }
-  // Composition that doubles as data: circle area ∝ income, square area ∝ expense
-  function heroArt(inc, exp) {
-    const W = 104, H = 150, maxD = 78;
-    const k = Math.max(inc, exp) || 1;
-    // equal value → equal area; the larger of the two shapes is maxD across
-    const dCircle = inc ? maxD * Math.sqrt(inc / k) * (inc >= exp ? 1 : Math.sqrt(4 / Math.PI)) : 0;
-    const sSquare = exp ? maxD * Math.sqrt(exp / k) * (exp > inc ? 1 : Math.sqrt(Math.PI / 4)) : 0;
-    const r = Math.max(dCircle / 2, inc ? 4 : 0), sq = Math.max(sSquare, exp ? 6 : 0);
-    const cx = W / 2, cy = 14 + Math.max(r, 12);
-    const sx = W / 2 - sq / 2 + 12, sy = cy + r - Math.min(sq, r) * 0.35;
-    const label = `Income ${rp(inc)} as a green circle, expense ${rp(exp)} as a red square; areas are proportional`;
-    if (!inc && !exp) return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="No income or expense yet"><circle cx="${cx}" cy="58" r="24" fill="none" stroke="${COLORS.ink}" stroke-width="2" stroke-dasharray="4 4"/><rect x="${cx - 6}" y="80" width="36" height="36" fill="none" stroke="${COLORS.ink}" stroke-width="2" stroke-dasharray="4 4"/></svg>`;
-    return `<svg viewBox="0 0 ${W} ${Math.max(H, sy + sq + 12)}" role="img" aria-label="${esc(label)}">
-      ${inc ? `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${COLORS.income}"/>` : ''}
-      ${exp ? `<rect x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" width="${sq.toFixed(1)}" height="${sq.toFixed(1)}" fill="${COLORS.expense}"/>` : ''}
-    </svg>`;
+    return `<section class="card flow" aria-label="Cash flow for ${esc(P.sub)}">
+      <div class="flow-top"><span class="flow-label">Net cash flow</span>${chip ? `<span class="flow-chip">${chip}</span>` : ''}</div>
+      <div class="flow-value ${s.net < 0 ? 'is-neg' : ''}">${s.net < 0 ? '−' : s.net > 0 ? '+' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(s.net)))}</div>
+      <div class="flow-split">
+        <div class="split split--in"><span class="split-ic">${icon('arrowIn', 'ic-sm')}</span><div><div class="split-k">Income</div><div class="split-v">${rp(s.inc)}</div></div></div>
+        <div class="split split--out"><span class="split-ic">${icon('arrowOut', 'ic-sm')}</span><div><div class="split-k">Expense</div><div class="split-v">${rp(s.exp)}</div></div></div>
+      </div>${pace}</section>`;
   }
 
   function dailySeries(P) {
@@ -667,15 +866,23 @@
         legend: { display: false },
         tooltip: {
           padding: 10, boxPadding: 4,
-          titleFont: { weight: '600' }, bodyFont: { weight: '500' }, cornerRadius: 0, backgroundColor: COLORS.ink,
+          titleFont: { weight: '700' }, bodyFont: { weight: '500' }, cornerRadius: 12, backgroundColor: 'rgba(28,30,29,.94)', displayColors: false,
         },
       },
       scales: {
-        x: { grid: { display: false }, border: { display: true, color: COLORS.ink, width: 2 }, ticks: { color: COLORS.axis, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { size: 12 } } },
-        y: { beginAtZero: true, grid: { color: COLORS.grid }, border: { display: false }, ticks: { color: COLORS.axis, maxTicksLimit: 4, font: { size: 12 }, callback: (v) => axisShort(v) } },
+        x: { grid: { display: false }, border: { display: true, color: '#E4DFD6', width: 1 }, ticks: { color: COLORS.axis, maxRotation: 0, autoSkip: true, maxTicksLimit: 8, font: { size: 11.5, weight: '600' } } },
+        y: { beginAtZero: true, grid: { color: COLORS.grid }, border: { display: false }, ticks: { color: COLORS.axis, maxTicksLimit: 4, font: { size: 11.5 }, callback: (v) => axisShort(v) } },
       },
     };
   }
+  // vertical gradient for bars: lighter at the top, like a lit, raised surface
+  const barFill = (top, bottom) => (ctx) => {
+    const a = ctx.chart.chartArea;
+    if (!a) return bottom;
+    const g = ctx.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
+    g.addColorStop(0, top); g.addColorStop(1, bottom);
+    return g;
+  };
   function drawTrend() {
     const box = $('#trend-box'), legend = $('#trend-legend'), table = $('#trend-table');
     if (!box) return;
@@ -686,7 +893,7 @@
     let cfg;
     if (ds) {
       if (!ds.total) { box.innerHTML = `<div class="chart-empty">No spending recorded ${P.mode === 'today' ? 'in the last 7 days' : 'in this period'} yet.</div>`; legend.innerHTML = ''; table.innerHTML = ''; return; }
-      legend.innerHTML = `<span class="lg">${shape(T_OUT, 11)}Spent per day</span><span class="lg lg--dash"><i></i>Daily average ${rp(ds.avg)}</span>`;
+      legend.innerHTML = `<span class="lg">${shape(T_OUT)}Spent per day</span><span class="lg lg--dash"><i></i>Daily average ${rp(ds.avg)}</span>`;
       table.innerHTML = `<table class="dtable"><thead><tr><th>Date</th><th>Spent</th></tr></thead><tbody>${ds.days.map((d, i) => (ds.vals[i] ? `<tr><td>${fmtD(d, { dow: true })}</td><td>${rp(ds.vals[i])}</td></tr>` : '')).join('')}</tbody></table>`;
       base.plugins.tooltip.callbacks = {
         title: (items) => fmtD(ds.days[items[0].dataIndex], { dow: true, year: true }),
@@ -697,7 +904,7 @@
         data: {
           labels: ds.days.map((d) => String(dateOf(d).getDate())),
           datasets: [
-            { label: 'Spent', data: ds.vals, backgroundColor: COLORS.expense, borderRadius: 0, maxBarThickness: 18, categoryPercentage: 0.82, barPercentage: 0.9 },
+            { label: 'Spent', data: ds.vals, backgroundColor: barFill('#5B5F5C', COLORS.expense), borderRadius: { topLeft: 5, topRight: 5 }, borderSkipped: 'bottom', maxBarThickness: 16, categoryPercentage: 0.82, barPercentage: 0.86 },
             { type: 'line', label: 'Daily average', data: ds.days.map(() => ds.avg), borderColor: COLORS.avg, borderDash: [5, 4], borderWidth: 2, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0 },
           ],
         },
@@ -706,7 +913,7 @@
     } else {
       const ms = monthlySeries(6);
       if (!ms.some((m) => m.inc || m.exp)) { box.innerHTML = '<div class="chart-empty">No income or expenses recorded in the last 6 months.</div>'; legend.innerHTML = ''; table.innerHTML = ''; return; }
-      legend.innerHTML = `<span class="lg">${shape(T_IN, 11)}Income</span><span class="lg">${shape(T_OUT, 11)}Expense</span>`;
+      legend.innerHTML = `<span class="lg">${shape(T_IN)}Income</span><span class="lg">${shape(T_OUT)}Expense</span>`;
       table.innerHTML = `<table class="dtable"><thead><tr><th>Month</th><th>Income</th><th>Expense</th><th>Net</th></tr></thead><tbody>${ms.map((m) => `<tr><td>${esc(fmtRange(m.range.from, m.range.to))}</td><td>${rp(m.inc)}</td><td>${rp(m.exp)}</td><td>${rp(m.inc - m.exp)}</td></tr>`).join('')}</tbody></table>`;
       base.plugins.tooltip.callbacks = {
         title: (items) => fmtRange(ms[items[0].dataIndex].range.from, ms[items[0].dataIndex].range.to),
@@ -718,8 +925,8 @@
         data: {
           labels: ms.map((m) => m.label),
           datasets: [
-            { label: 'Income', data: ms.map((m) => m.inc), backgroundColor: COLORS.income, borderRadius: 0, maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.86 },
-            { label: 'Expense', data: ms.map((m) => m.exp), backgroundColor: COLORS.expense, borderRadius: 0, maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.86 },
+            { label: 'Income', data: ms.map((m) => m.inc), backgroundColor: barFill('#4C8669', COLORS.income), borderRadius: { topLeft: 6, topRight: 6 }, borderSkipped: 'bottom', maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.86 },
+            { label: 'Expense', data: ms.map((m) => m.exp), backgroundColor: barFill('#5B5F5C', COLORS.expense), borderRadius: { topLeft: 6, topRight: 6 }, borderSkipped: 'bottom', maxBarThickness: 22, categoryPercentage: 0.7, barPercentage: 0.86 },
           ],
         },
         options: base,
@@ -838,34 +1045,77 @@
           : stat('Transactions', NF.format(I.cur.n), `In ${esc(P.sub)}`)}
         ${stat('Savings rate', I.savings !== null ? pct(I.savings, 1) : '—', I.savings !== null ? `${rp(I.cur.net)} kept from ${rp(I.cur.inc)}` : 'No income in this period')}
       </div>
-      ${budgetCard()}${largestCard(P)}${issuesCard()}`;
+      ${recurringCard()}${habitsCard()}${budgetCard()}${largestCard(P)}${issuesCard()}`;
   };
+
+  /* ----- recurring transactions & habits */
+  const ORD = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+  const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function cadenceText(i) {
+    if (i.cadence === 'monthly') return i.anchors.length === 1 ? `Monthly on the ${ORD(i.anchors[0])}` : `${i.anchors.length} times a month (${i.anchors.join(', ')})`;
+    if (i.cadence === 'weekly') return `Every ${DAY_NAMES[i.dow]}`;
+    if (i.cadence === 'biweekly') return 'Every 2 weeks';
+    return `About every ${i.every} days`;
+  }
+  function recRow(i) {
+    const k = i.type === T_IN ? 'in' : i.type === T_TR ? 'tr' : 'out';
+    return `<button class="rec" type="button" data-action="rec-open" data-q="${esc(i.label)}" data-t="${esc(i.type)}">
+      <span class="tx-ic ${k === 'in' ? 'tx-ic--in' : k === 'tr' ? 'tx-ic--tr' : ''}">${icon(k === 'in' ? 'arrowIn' : k === 'tr' ? 'transfer' : 'arrowOut', 'ic-sm')}</span>
+      <span class="tx-main"><span class="tx-title">${esc(i.label)}${i.confidence !== 'high' ? '<span class="tag">Likely</span>' : ''}</span><span class="tx-meta"><span>${esc(cadenceText(i))}</span></span></span>
+      <span class="rec-r"><span class="tx-amt ${k === 'in' ? 'tx-amt--in' : ''}">${i.variable ? '≈ ' : ''}${rpShort(i.amount)}</span><span class="rec-next">${i.next ? `Next ${esc(fmtD(i.next))}` : 'Next date unclear'}</span></span></button>`;
+  }
+  function recurringCard() {
+    const X = analytics();
+    if (!X || X.error) return '';
+    const R = X.R;
+    const head = `<div class="card-head"><div><h2 class="card-title">Recurring</h2><p class="card-sub">${R.items.length ? `${plural(R.items.length, 'pattern', 'patterns')} found in the last 6 months` : 'Repeating payments in the last 6 months'}</p></div><span class="icon-well">${icon('repeat', 'ic-sm')}</span></div>`;
+    if (!R.items.length) return `<section class="card">${head}${emptyState('No recurring transactions yet', 'A payment appears here once it repeats on the same day of the month, or every week, at least 2 to 3 times.')}</section>`;
+    const groups = [[T_IN, 'Money in'], [T_OUT, 'Bills and commitments'], [T_TR, 'Transfers on autopilot']];
+    const mIn = sum(R.items.filter((i) => i.type === T_IN), (i) => i.monthly), mOut = sum(R.items.filter((i) => i.type === T_OUT), (i) => i.monthly);
+    const LIM = 4;
+    let hidden = 0;
+    const body = groups.map(([t, l]) => {
+      const items = R.items.filter((i) => i.type === t);
+      if (!items.length) return '';
+      const show = S.recAll ? items : items.slice(0, LIM);
+      hidden += items.length - show.length;
+      return `<div class="group-label"><span>${l}</span><span>${items.length}</span></div><div class="list">${show.map(recRow).join('')}</div>`;
+    }).join('');
+    return `<section class="card">${head}
+      <div class="tray"><div><span>In, monthly</span><b class="is-in">${rpShort(mIn)}</b></div><div><span>Out, monthly</span><b>${rpShort(mOut)}</b></div><div><span>Out vs in</span><b>${mIn ? pct(mOut / mIn) : '—'}</b></div></div>
+      ${body}${hidden || S.recAll ? `<button class="more-btn" type="button" data-action="rec-more">${S.recAll ? 'Show fewer' : `Show ${hidden} more`}</button>` : ''}
+      <p class="method">A pattern needs 2 to 3 hits on the same day of the month, or a steady weekly rhythm, and must still be active. Transfers between your own accounts don’t change your total. Tap a row to see its history.</p></section>`;
+  }
+  function habitsCard() {
+    const X = analytics();
+    if (!X || X.error || !X.R.habits.length) return '';
+    const H = X.R.habits.slice(0, 5), max = Math.max(...H.map((h) => h.monthly)) || 1;
+    return `<section class="card"><div class="card-head"><div><h2 class="card-title">Habits</h2><p class="card-sub">Frequent, irregular spending over the last ${H[0].window} days</p></div><span class="icon-well">${icon('coffee', 'ic-sm')}</span></div>
+      <div class="list">${H.map((h) => `<button class="habit" type="button" data-action="rec-open" data-q="${esc(h.label)}" data-t="${T_OUT}">
+        <span class="habit-main"><span class="tx-title">${esc(h.label)}</span><span class="tx-meta"><span>${dec1(h.perMonth)} times a month, about ${rpShort(h.avg)} each</span></span>
+          <span class="hbar" aria-hidden="true"><i style="width:${((h.monthly / max) * 100).toFixed(1)}%"></i></span></span>
+        <span class="rec-r"><span class="tx-amt">${rpShort(h.monthly)}</span><span class="rec-next">per month</span></span></button>`).join('')}</div></section>`;
+  }
 
   function budgetCard() {
     const budgets = S.data.budgets;
     if (!budgets.length) return '';
+    const X = analytics();
     const r = cycleRangeOf(today());
     const s = summarize(allTx(), r.from, r.to);
-    const meta = periodMeta({ from: r.from, to: r.to });
-    const timeShare = meta.elapsed / meta.total;
-    const rows = budgets.map((b) => ({ c: b.category, budget: b.amount, spent: s.byCat.get(b.category) || 0 }))
-      .filter((x) => x.budget > 0 || x.spent > 0)
-      .sort((a, b) => (b.budget ? b.spent / b.budget : 9) - (a.budget ? a.spent / a.budget : 9));
-    const totalB = sum(budgets, (b) => b.amount), totalS = sum(rows, (x) => x.spent);
-    const rowHtml = rows.map((x) => {
-      const p = x.budget ? x.spent / x.budget : null;
-      let st = 'good', label = `${rp(x.budget - x.spent)} left`;
-      if (p === null) { st = 'warn'; label = 'No budget set in sheet Anggaran'; }
-      else if (p > 1) { st = 'crit'; label = `Over by ${rp(x.spent - x.budget)}`; }
-      else if (p > Math.max(0.8, timeShare)) { st = 'warn'; label = `${rp(x.budget - x.spent)} left · ahead of pace`; }
-      return `<div class="brow"><div class="brow-top"><span class="brow-name">${esc(x.c)}</span><span class="brow-val">${rpShort(x.spent)} / ${rpShort(x.budget)}</span></div>
-        <div class="track track--${st}"><i style="width:${p === null ? 100 : Math.max(2, Math.min(100, p * 100))}%"></i></div>
-        <div class="brow-st st--${st}">${icon(st === 'good' ? 'check' : 'alert', 'ic-xs')}<span>${p !== null ? `${pct(p)} used · ` : ''}${esc(label)}</span></div></div>`;
-    }).join('');
-    return `<section class="card"><div class="card-head"><div><h2 class="card-title">Budget this month</h2><p class="card-sub">${esc(fmtRange(r.from, r.to))} · from sheet Anggaran</p></div></div>
+    const totalB = sum(budgets, (b) => b.amount);
+    const totalS = sum(budgets, (b) => s.byCat.get(b.category) || 0);
+    const outlook = X && !X.error ? X.B : [];
+    const unbudgeted = budgets.filter((b) => !(b.amount > 0) && (s.byCat.get(b.category) || 0) > 0)
+      .map((b) => `<div class="brow"><div class="brow-top"><span class="brow-name">${esc(b.category)}</span><span class="brow-val">${rpShort(s.byCat.get(b.category))} spent</span></div>
+        <div class="brow-st">${icon('info', 'ic-xs')}<span>No budget set in sheet Anggaran</span></div></div>`).join('');
+    const projTotal = sum(outlook, (b) => b.projected);
+    return `<section class="card"><div class="card-head"><div><h2 class="card-title">Budget this month</h2><p class="card-sub">${esc(fmtRange(r.from, r.to))}, from sheet Anggaran</p></div></div>
       <div class="budget-total"><span>${rp(totalS)} of ${rp(totalB)}</span><b>${totalB ? pct(totalS / totalB) : '—'}</b></div>
       <div class="track ${totalS > totalB ? 'track--crit' : ''}"><i style="width:${totalB ? Math.min(100, (totalS / totalB) * 100) : 0}%"></i></div>
-      ${rows.length ? rowHtml : '<p class="muted mt">No spending yet this month.</p>'}</section>`;
+      ${outlook.length ? `<p class="muted small mt">At your current pace, budgeted categories end the cycle at about ${rpShort(projTotal)}. The lighter part of each bar is that projection.</p>` : ''}
+      ${outlook.map((b) => budgetRow(b, r)).join('')}${unbudgeted}
+      ${!outlook.length && !unbudgeted ? '<p class="muted mt">No spending yet this month.</p>' : ''}</section>`;
   }
   function largestCard(P) {
     const top = allTx().filter((t) => t.t === T_OUT && t.d >= P.from && t.d <= P.to).sort((a, b) => b.m - a.m).slice(0, 3);
@@ -902,14 +1152,14 @@
           const isDebt = a.nature === 'Liabilitas';
           return `<button class="acc" type="button" data-action="acc-open" data-name="${esc(a.name)}">
             <span class="acc-ic">${esc((a.bank || a.name).replace(/^Bank\s+/i, '').slice(0, 2).toUpperCase())}</span>
-            <span class="acc-main"><span class="acc-name">${esc(a.name)}</span><span class="acc-bank">${esc(a.bank || '')}${a.nature === 'Aset Non-Likuid' ? ' · non-liquid' : ''}</span></span>
+            <span class="acc-main"><span class="acc-name">${esc(a.name)}</span><span class="acc-bank">${esc(a.bank || '')}${a.nature === 'Aset Non-Likuid' ? ', non-liquid' : ''}</span></span>
             <span class="acc-bal ${isDebt && a.balance ? 'acc-bal--debt' : ''}">${isDebt && a.balance ? `Owed ${rp(a.balance)}` : rp(a.balance)}</span></button>`;
         }).join('')}</div>`;
     }).join('');
     return `${topbar('Accounts', { settings: true })}${banners()}
-      <section class="hero hero-nw" style="margin-top:6px"><div class="hero-main"><div class="hero-top"><span class="hero-label">Net worth</span><span class="hero-chip" style="margin:0">${plural(accs.length, 'account', 'accounts')}</span></div>
-        <div class="hero-value" style="margin-bottom:0">${nw < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(nw)))}</div></div>
-        <div class="nw-grid"><div><span>Liquid</span><b>${rpShort(liquid)}</b></div><div><span>Non-liquid</span><b>${rpShort(nonLiquid)}</b></div><div><span>Liabilities</span><b>${rpShort(liab)}</b></div></div></section>
+      <section class="hero" aria-label="Net worth"><div class="hero-top"><span class="hero-label">Net worth</span><span class="pchip">${plural(accs.length, 'account', 'accounts')}</span></div>
+        <div class="hero-value">${nw < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(nw)))}</div>
+        <div class="tray"><div><span>Liquid</span><b>${rpShort(liquid)}</b></div><div><span>Non-liquid</span><b>${rpShort(nonLiquid)}</b></div><div><span>Owed</span><b>${rpShort(liab)}</b></div></div></section>
       <p class="note">Balances follow <b>Saldo Final</b> in sheet Rekening and refresh on every sync.</p>${groups}`;
   };
 
@@ -1206,7 +1456,7 @@
         <div class="set-row"><span><b>Server security log</b><small>${NF.format(sec.failedAttempts || 0)} failed key attempt(s)${sec.lastFailedAt ? ` · last ${esc(fmtStamp(sec.lastFailedAt))}` : ''}</small></span></div>
         <button class="set-row danger" type="button" data-action="set-remove"><span><b>Remove from this phone</b><small>Deletes the saved key, PIN and offline copy here. Your spreadsheet is not touched.</small></span></button>
       </div>
-      <p class="about">PF Tracker ${APP_VERSION}${DEMO ? ' · demo mode with sample data' : ''}</p>`);
+      <p class="about">MonMa ${APP_VERSION}${DEMO ? ' · demo mode with sample data' : ''}</p>`);
   }
   function openCustomPeriod() {
     const r = cycleRangeOf(today());
@@ -1225,12 +1475,12 @@
     const app = $('#app');
     const g = S.gate;
     if (g === 'config') {
-      app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div><h1>One more step</h1>
+      app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div><div class="brand">MonMa</div><h1>One more step</h1>
         <p>Open <b>config.js</b> and paste your Apps Script Web App URL into <b>API_URL</b>, then upload it again. Use <b>'DEMO'</b> to try the app with sample data.</p></div>`;
       return;
     }
     if (g === 'key' || g === 'rekey') {
-      app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div>
+      app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div><div class="brand">MonMa</div>
         <h1>${g === 'rekey' ? 'Enter your new access key' : 'Connect your spreadsheet'}</h1>
         <p>${DEMO ? 'Demo mode: type <b>DEMO</b> to explore with sample data.' : 'Enter the access key shown when you ran <b>setup</b> in Apps Script (or from the spreadsheet menu PF Tracker → Create / reset access key).'}</p>
         <input class="input keyfield" id="key-input" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="${DEMO ? 'DEMO' : 'XXXXX-XXXXX-XXXXX-XXXXX'}" maxlength="23" aria-label="Access key">
@@ -1241,8 +1491,8 @@
       return;
     }
     const titles = {
-      unlock: ['Enter your PIN', 'PF Tracker is locked.'],
-      create: ['Create a 6-digit PIN', 'You’ll use it to open PF Tracker on this phone.'],
+      unlock: ['Enter your PIN', 'MonMa is locked.'],
+      create: ['Create a 6-digit PIN', 'You’ll use it to open MonMa on this phone.'],
       confirm: ['Enter the PIN again', 'Just to be sure.'],
       'change-old': ['Enter your current PIN', 'Then choose a new one.'],
       'change-new': ['Choose a new PIN', '6 digits.'],
@@ -1250,7 +1500,7 @@
     };
     const [title, sub] = titles[PIN.mode];
     const changing = PIN.mode.startsWith('change');
-    app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div><h1>${title}</h1><p>${sub}</p>
+    app.innerHTML = `<div class="gate"><div class="logo">${logoSVG()}</div><div class="brand">MonMa</div><h1>${title}</h1><p>${sub}</p>
       <div class="pin-dots ${PIN.busy ? 'is-busy' : ''}" id="pin-dots" aria-label="PIN entered: ${PIN.value.length} of ${PIN_LEN}">${Array.from({ length: PIN_LEN }, (_, i) => `<i class="${i < PIN.value.length ? 'on' : ''}"></i>`).join('')}</div>
       <p class="pin-msg" id="pin-msg" role="alert"></p>
       <div class="pinpad">${['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => `<button class="pinkey" type="button" data-action="pin-key" data-k="${k}">${k}</button>`).join('')}
@@ -1329,7 +1579,7 @@
       if (fails >= PIN_MAX_FAILS) {
         wipeLocal();
         S.gate = 'key'; renderGate();
-        toast('Too many wrong PINs. PF Tracker was reset on this phone — enter your access key to set it up again.', 'error', { duration: 9000 });
+        toast('Too many wrong PINs. MonMa was reset on this phone — enter your access key to set it up again.', 'error', { duration: 9000 });
         return undefined;
       }
       const left = PIN_MAX_FAILS - fails;
@@ -1397,6 +1647,10 @@
       S.period = { mode: 'custom', from, to }; closeSheet(); render();
     },
     'trend': (el) => { S.trend = el.dataset.v; render(); },
+    'pareto-by': (el) => { prefs.paretoBy = el.dataset.v; savePrefs(); render(); },
+    'proj-how': () => openProjectionHow(),
+    'rec-more': () => { S.recAll = !S.recAll; render(); },
+    'rec-open': (el) => { Object.assign(S.hist, { q: el.dataset.q || '', type: el.dataset.t || 'all', cat: '', acc: '', from: '', to: '', limit: 60 }); go('history'); },
     'cat-drill': (el) => {
       const P = periodRange();
       Object.assign(S.hist, { q: '', type: T_OUT, cat: el.dataset.cat, acc: '', from: P.from, to: P.to, limit: 60 });
@@ -1467,7 +1721,7 @@
     'set-remove': async () => {
       const pend = S.outbox.length;
       const ok = await confirmDialog({
-        title: 'Remove PF Tracker from this phone?',
+        title: 'Remove MonMa from this phone?',
         body: `This deletes the saved key, PIN and offline copy on this phone. Your spreadsheet is not changed.${pend ? `<br><b>${plural(pend, 'entry hasn’t', 'entries haven’t')} synced yet and will be lost.</b>` : ''}`,
         ok: 'Remove', danger: true,
       });
@@ -1481,7 +1735,7 @@
     'pin-cancel': () => { S.gate = null; PIN.value = ''; render(); },
     'pin-forgot': async () => {
       const ok = await confirmDialog({
-        title: 'Reset PF Tracker on this phone?',
+        title: 'Reset MonMa on this phone?',
         body: 'You’ll need your access key to set it up again. Entries that haven’t synced yet will be lost. Your spreadsheet is not changed.',
         ok: 'Reset', danger: true,
       });
@@ -1552,15 +1806,17 @@
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (nw) nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) toast('A new version of PF Tracker is ready', 'info', { action: 'Reload', onAction: () => location.reload(), duration: 10000 });
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) toast('A new version of MonMa is ready', 'info', { action: 'Reload', onAction: () => location.reload(), duration: 10000 });
         });
       });
     }).catch(() => { /* offline support unavailable */ });
   }
   function setupChart() {
     if (!window.Chart) return;
-    Chart.defaults.font.family = "'Jost', 'Futura', system-ui, sans-serif";
+    Chart.defaults.font.family = FONT_STACK;
     Chart.defaults.color = COLORS.axis;
+    // redraw charts once the self-hosted font has arrived, so axis labels use it
+    if (document.fonts && document.fonts.load) document.fonts.load(`600 12px ${FONT_STACK}`).then(() => { if (S.unlocked && Object.keys(S.charts).length) render(); }).catch(() => {});
   }
 
   async function init() {
@@ -1583,7 +1839,7 @@
     registerSW();
 
     if (!window.crypto || !crypto.subtle) {
-      $('#app').innerHTML = '<div class="gate"><h1>Secure connection needed</h1><p>Open PF Tracker from its https:// address.</p></div>';
+      $('#app').innerHTML = '<div class="gate"><h1>Secure connection needed</h1><p>Open MonMa from its https:// address.</p></div>';
       return;
     }
     if (DEMO) { try { await loadScript('demo.js'); } catch (e) { /* handled below */ } }
@@ -1597,6 +1853,6 @@
   }
 
   // test hook (harmless in production)
-  window.PFApp = { state: S, prefs, periodRange, summarize, allTx, cycleRangeOf };
+  window.PFApp = { state: S, prefs, periodRange, summarize, allTx, cycleRangeOf, analytics };
   init();
 })();

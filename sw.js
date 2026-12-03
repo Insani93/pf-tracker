@@ -1,13 +1,13 @@
 /* =====================================================================
- *  PF Tracker — sw.js (service worker)
+ *  MonMa — sw.js (service worker)
  *  Keeps the app shell available offline. Data requests to Apps Script
  *  are never cached (they go straight to the network).
  *  ► When you upload a new version of any file, bump VERSION below.
  * ===================================================================== */
-const VERSION = 'pf-tracker-v1.1.0';
+const VERSION = 'monma-v1.2.1';
 const SHELL = [
-  './', './index.html', './styles.css', './app.js', './config.js', './demo.js', './manifest.webmanifest',
-  './chart.umd.min.js', './jost.woff2',
+  './', './index.html', './styles.css', './app.js', './analytics.js', './config.js', './demo.js', './manifest.webmanifest',
+  './chart.umd.min.js', './plus-jakarta-sans.woff2',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon-32.png',
 ];
 
