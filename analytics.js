@@ -1,5 +1,5 @@
 /* =====================================================================
- *  MonMa — analytics.js  (v1.2.0)
+ *  MonMa — analytics.js  (v1.3.0)
  *  Pure functions (no DOM): asset pareto, recurring-transaction detection,
  *  habits, and a 30-day cash projection. Everything is computed on the
  *  phone from the data the spreadsheet already returns (bootstrap), so
@@ -32,10 +32,10 @@
   /* =========================================================== ASSETS */
   /**
    * Total assets and a pareto of where they sit.
-   * groupBy: 'account' | 'kind' | 'bank'
+   * groupBy: 'account' | 'kind' | 'bank'; opts.liquidOnly leaves out "Aset Non-Likuid" (e.g. pension funds)
    */
-  function assets(accounts, groupBy = 'account') {
-    const A = accounts.filter((a) => a.nature === N_ASSET || a.nature === N_ILLIQ);
+  function assets(accounts, groupBy = 'account', opts = {}) {
+    const A = accounts.filter((a) => a.nature === N_ASSET || (!opts.liquidOnly && a.nature === N_ILLIQ));
     const liquid = sum(accounts.filter((a) => a.nature === N_ASSET), (a) => a.balance);
     const nonLiquid = sum(accounts.filter((a) => a.nature === N_ILLIQ), (a) => a.balance);
     const liab = sum(accounts.filter((a) => a.nature === N_LIAB), (a) => a.balance);
@@ -123,29 +123,83 @@
     return out.sort();
   }
 
+  /** "Paid every month, on roughly the same day(s), for a steady monthly total" — for bills whose exact day drifts. */
+  function looseMonthly(dates, amounts, today) {
+    const first = dOf(dates[0]), t = dOf(today);
+    const months = [];
+    for (let y = first.getFullYear(), m = first.getMonth(); y < t.getFullYear() || (y === t.getFullYear() && m < t.getMonth()); m === 11 ? (y++, m = 0) : m++) months.push(`${y}-${pad(m + 1)}`);
+    if (months.length < 3) return null;                                  // needs three months of history
+    const per = months.map((mk) => {
+      const idx = dates.map((d, i) => (d.startsWith(mk) ? i : -1)).filter((i) => i >= 0);
+      return { mk, n: idx.length, total: sum(idx, (i) => amounts[i]), doms: idx.map((i) => dOf(dates[i]).getDate()) };
+    });
+    const present = per.filter((p) => p.n > 0);
+    if (present.length < Math.max(3, Math.ceil(months.length * 0.75))) return null;
+    const k = Math.round(median(present.map((p) => p.n)));
+    if (k < 1 || k > 2) return null;                                     // more often than that is a habit, not a bill
+    const thisMonth = today.slice(0, 7);
+    if (!per[per.length - 1].n && !dates.some((d) => d.startsWith(thisMonth))) return null;   // stopped
+    if (cv(present.map((p) => p.total)) > 0.35) return null;
+    if (cv(amounts) > 0.35) return null;                                 // each payment must be of a similar size too
+    const anchors = [];
+    for (let i = 0; i < k; i++) {
+      const ds = present.map((p) => p.doms.slice().sort((x, y) => x - y)[i]).filter((x) => x !== undefined);
+      if (!ds.length) continue;
+      if (Math.max(...ds) - Math.min(...ds) > 8) return null;            // the day must stay roughly the same
+      anchors.push(Math.round(median(ds)));
+    }
+    return { anchors: [...new Set(anchors)].sort((x, y) => x - y), monthTotal: median(present.map((p) => p.total)), score: present.length / months.length };
+  }
+
+  /* Group transactions that are "the same thing". Descriptions are normalised (numbers and month names
+     dropped) and merged when one is a subset of the other, e.g. "Gaji" and "Gaji Bulanan". */
+  const tokensOf = (n) => new Set(norm(n).split(' ').filter(Boolean));
+  const isSubset = (a, b) => [...a].every((x) => b.has(x));
+  function buildGroups(list, byAccount, merge) {
+    const buckets = new Map();
+    for (const t of list) {
+      const b = t.t === T_TR ? `${T_TR}|${t.a}>${t.to}` : `${t.t}|${t.c}|${byAccount ? t.a : ''}`;
+      if (!buckets.has(b)) buckets.set(b, []);
+      buckets.get(b).push(t);
+    }
+    const groups = [];
+    for (const [b, arr] of buckets) {
+      const byDesc = new Map();
+      for (const t of arr) { const k = norm(t.n) || '@'; if (!byDesc.has(k)) byDesc.set(k, []); byDesc.get(k).push(t); }
+      const keys = [...byDesc.keys()], parent = keys.map((_, i) => i);
+      const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+      if (merge) {
+        const toks = keys.map((k) => (k === '@' ? new Set() : new Set(k.split(' '))));
+        for (let i = 0; i < keys.length; i++) for (let j = i + 1; j < keys.length; j++) {
+          const [sm, lg] = toks[i].size <= toks[j].size ? [toks[i], toks[j]] : [toks[j], toks[i]];
+          if (sm.size && [...sm].some((x) => x.length >= 3) && isSubset(sm, lg)) parent[find(i)] = find(j);
+        }
+      }
+      const roots = new Map();
+      keys.forEach((k, i) => { const r = find(i); if (!roots.has(r)) roots.set(r, []); roots.get(r).push(...byDesc.get(k)); });
+      for (const list2 of roots.values()) groups.push({ key: `${b}|${norm(list2[0].n)}`, type: list2[0].t, cat: list2[0].c, list: list2 });
+    }
+    return groups;
+  }
+
   /**
    * Find transactions that repeat on a schedule.
+   * Pass 1 looks per account (a salary into one account, the fee of one bank); pass 2 looks across
+   * accounts for what is left (e.g. electricity paid from different wallets).
    * Window: last `lookback` days (default 180). Returns recurring items and habits.
    */
   function recurring(tx, today, opts = {}) {
     const lookback = opts.lookback || 180;
     const from = addDays(today, -lookback);
-    const groups = new Map();
-    for (const t of tx) {
-      if (!usable(t) || t.d < from) continue;
-      const k = keyOf(t);
-      const g = groups.get(k) || { key: k, type: t.t, cat: t.c, list: [] };
-      g.list.push(t);
-      groups.set(k, g);
-    }
-    const items = [], habitsPool = [];
+    const pool = tx.filter((t) => usable(t) && t.d >= from);
     const firstDate = tx.filter(usable).reduce((m, t) => (t.d < m ? t.d : m), today);
     const observed = Math.max(1, Math.min(lookback, diff(firstDate, today)));
+    const items = [], member = new Set();
 
-    for (const g of groups.values()) {
+    const detect = (g) => {
       const past = g.list.filter((t) => t.d <= today).sort((a, b) => (a.d < b.d ? -1 : 1));
       const future = g.list.filter((t) => t.d > today).map((t) => t.d);
-      if (!past.length) continue;
+      if (past.length < 2) return null;
       const byDate = new Map();
       for (const t of past) byDate.set(t.d, (byDate.get(t.d) || 0) + t.m);
       const dates = [...byDate.keys()];
@@ -156,37 +210,46 @@
         label: (last.n || '').trim() || (g.type === T_TR ? `To ${last.to}` : g.cat),
         account: last.a, to: last.to || '', count: dates.length, last: dates[dates.length - 1], future,
       };
-      let pattern = null;
-      if (dates.length >= 2) {
-        const anch = monthlyAnchors(dates, amounts, today);
-        if (anch && diff(base.last, today) <= 40) {
-          pattern = { cadence: 'monthly', anchors: anch.anchors, perMonth: anch.anchors.length, score: anch.hits / anch.expected };
-        } else if (dates.length >= 3) {
-          const iv = dates.slice(1).map((d, i) => diff(dates[i], d));
-          const med = median(iv);
-          const near = (lo, hi) => iv.filter((x) => x >= lo && x <= hi).length / iv.length;
-          if (med >= 6 && med <= 8 && dates.length >= 4 && near(5, 9) >= 0.75 && diff(base.last, today) <= 14) {
-            pattern = { cadence: 'weekly', every: 7, dow: dOf(base.last).getDay(), perMonth: 30.44 / 7, score: near(5, 9) };
-          } else if (med >= 13 && med <= 16 && near(12, 17) >= 0.75 && diff(base.last, today) <= 24) {
-            pattern = { cadence: 'biweekly', every: 14, perMonth: 30.44 / 14, score: near(12, 17) };
-          } else if (dates.length >= 4 && med >= 3 && cv(iv) <= 0.25 && diff(base.last, today) <= med * 2) {
-            pattern = { cadence: 'interval', every: Math.round(med), perMonth: 30.44 / med, score: 1 - cv(iv) };
-          }
+      let pattern = null, amount = median(amounts.slice(-3)), acv = cv(amounts.slice(-6));
+      const anch = monthlyAnchors(dates, amounts, today);
+      if (anch && diff(base.last, today) <= 40) {
+        pattern = { cadence: 'monthly', anchors: anch.anchors, perMonth: anch.anchors.length, score: anch.hits / anch.expected };
+      } else if (dates.length >= 3) {
+        const iv = dates.slice(1).map((d, i) => diff(dates[i], d));
+        const med = median(iv);
+        const near = (lo, hi) => iv.filter((x) => x >= lo && x <= hi).length / iv.length;
+        if (med >= 6 && med <= 8 && dates.length >= 4 && near(5, 9) >= 0.75 && diff(base.last, today) <= 14) {
+          pattern = { cadence: 'weekly', every: 7, dow: dOf(base.last).getDay(), perMonth: 30.44 / 7, score: near(5, 9) };
+        } else if (med >= 13 && med <= 16 && near(12, 17) >= 0.75 && diff(base.last, today) <= 24) {
+          pattern = { cadence: 'biweekly', every: 14, perMonth: 30.44 / 14, score: near(12, 17) };
+        } else if (dates.length >= 4 && med >= 3 && cv(iv) <= 0.25 && diff(base.last, today) <= med * 2) {
+          pattern = { cadence: 'interval', every: Math.round(med), perMonth: 30.44 / med, score: 1 - cv(iv) };
         }
       }
-      if (pattern) {
-        const recent = amounts.slice(-3);
-        const amount = median(recent);
-        const acv = cv(amounts.slice(-6));
-        items.push(Object.assign(base, pattern, {
-          amount, amountCv: acv, variable: acv > 0.08,
-          monthly: amount * pattern.perMonth,
-          confidence: dates.length >= 3 && acv <= 0.2 && pattern.score >= 0.9 ? 'high' : 'medium',
-        }));
-      } else if (g.type === T_OUT) {
-        habitsPool.push(base);
+      if (!pattern) {
+        const lm = looseMonthly(dates, amounts, today);
+        if (lm) {
+          pattern = { cadence: 'monthly', loose: true, anchors: lm.anchors, perMonth: lm.anchors.length, score: lm.score };
+          amount = lm.monthTotal / lm.anchors.length;
+          acv = cv(amounts.slice(-6));
+        }
+      }
+      if (!pattern) return null;
+      return Object.assign(base, pattern, {
+        amount, amountCv: acv, variable: acv > 0.08 || !!pattern.loose,
+        monthly: amount * pattern.perMonth,
+        confidence: dates.length >= 3 && acv <= 0.2 && pattern.score >= 0.9 && !pattern.loose ? 'high' : 'medium',
+        _list: g.list,
+      });
+    };
+    for (const [byAccount, merge] of [[true, true], [false, true]]) {
+      for (const g of buildGroups(pool.filter((t) => !member.has(t)), byAccount, merge)) {
+        const it = detect(g);
+        if (it) { items.push(it); it._list.forEach((t) => member.add(t)); }
       }
     }
+    items.forEach((it) => delete it._list);
+
     // schedule helper
     const schedule = (it, until) => {
       let ds = [];
@@ -198,16 +261,17 @@
     items.forEach((it) => { it.next = schedule(it, addDays(today, 62))[0] || null; });
     items.sort((a, b) => b.monthly - a.monthly);
 
-    // habits: frequent, irregular spending (≥ 4 times a month over the window, ≥ 6 times total)
+    // habits: frequent, irregular spending with the same description (≥ 4 times a month, ≥ 6 times in the window)
     const hWin = Math.min(90, observed), hFrom = addDays(today, -hWin);
-    const habits = habitsPool.map((h) => {
-      const inWin = groups.get(h.key).list.filter((t) => t.d > hFrom && t.d <= today);
-      const n = inWin.length, avg = n ? sum(inWin, (t) => t.m) / n : 0, perMonth = n / (hWin / 30.44);
-      return { key: h.key, label: h.label, cat: h.cat, account: h.account, n, perMonth, avg, monthly: perMonth * avg, window: hWin };
+    const habits = buildGroups(pool.filter((t) => t.t === T_OUT && !member.has(t) && t.d > hFrom && t.d <= today), false, true).map((g) => {
+      const n = g.list.length, avg = n ? sum(g.list, (t) => t.m) / n : 0, perMonth = n / (hWin / 30.44);
+      const last = g.list.reduce((m, t) => (t.d > m.d ? t : m), g.list[0]);
+      return { key: g.key, label: (last.n || '').trim() || g.cat, cat: g.cat, account: last.a, n, perMonth, avg, monthly: perMonth * avg, window: hWin };
     }).filter((h) => h.n >= 6 && h.perMonth >= 4).sort((a, b) => b.monthly - a.monthly);
 
-    return { items, habits, schedule, observed, lookback };
+    return { items, habits, schedule, observed, lookback, isMember: (t) => member.has(t) };
   }
+
   /* ======================================================== PROJECTION */
   /**
    * Money that moves the projected balance. basis 'liquid' = all accounts with
@@ -241,7 +305,6 @@
     const H = opts.horizon || 30, HIST = opts.history || 90, SIMS = opts.sims || 1000;
     const tx = data.transactions.filter(usable);
     const R = opts.recurring || recurring(tx, today);
-    const recKeys = new Set(R.items.map((i) => i.key));
     const { start, effect } = makeEffect(data.accounts, opts.basis);
     const end = addDays(today, H);
 
@@ -259,7 +322,7 @@
     const firstDate = tx.reduce((m, t) => (t.d < m ? t.d : m), today);
     const histLen = Math.max(14, Math.min(HIST, diff(firstDate, today)));
     const hFrom = addDays(today, -histLen);
-    const varTx = tx.filter((t) => t.t === T_OUT && t.d >= hFrom && t.d < today && !recKeys.has(keyOf(t)) && effect(t) < 0);
+    const varTx = tx.filter((t) => t.t === T_OUT && t.d >= hFrom && t.d < today && !R.isMember(t) && effect(t) < 0);
     const amts = varTx.map((t) => t.m).sort((a, b) => a - b);
     const q1 = qSorted(amts, 0.25), q3 = qSorted(amts, 0.75);
     const cap = Math.max(q3 + 3 * (q3 - q1), opts.oneOffFloor || 1000000);
@@ -329,12 +392,11 @@
    */
   function budgetOutlook(data, today, cycle, P) {
     const tx = data.transactions.filter(usable);
-    const recKeys = new Set(P.recurring.items.map((i) => i.key));
     const left = Math.max(0, diff(today, cycle.to));
     const hFrom = addDays(today, -P.method.histDays);
     return (data.budgets || []).filter((b) => b.amount > 0).map((b) => {
       const spent = sum(tx.filter((t) => t.t === T_OUT && t.c === b.category && t.d >= cycle.from && t.d <= today), (t) => t.m);
-      const varHist = sum(tx.filter((t) => t.t === T_OUT && t.c === b.category && t.d >= hFrom && t.d < today && !recKeys.has(keyOf(t)) && t.m <= P.method.oneOffCap), (t) => t.m);
+      const varHist = sum(tx.filter((t) => t.t === T_OUT && t.c === b.category && t.d >= hFrom && t.d < today && !P.recurring.isMember(t) && t.m <= P.method.oneOffCap), (t) => t.m);
       const rate = varHist / P.method.histDays;
       const due = sum(P.recurring.items.filter((i) => i.type === T_OUT && i.cat === b.category)
         .flatMap((i) => P.recurring.schedule(i, cycle.to).map(() => i.amount)));
@@ -343,6 +405,49 @@
       return { category: b.category, budget: b.amount, spent, projected, ratio, left, due, fixedShare: projected ? due / projected : 0,
         status: spent > b.amount * 1.005 ? 'over' : ratio > 1.005 ? 'will-exceed' : ratio >= 0.9 ? 'close' : 'ok' };
     }).sort((a, b) => b.ratio - a.ratio);
+  }
+
+  /* ================================================== BUDGET PROPOSAL */
+  /**
+   * Proposed monthly budget per expense category, from the trend:
+   *   median of everyday (non-recurring) spending over the last complete pay cycles
+   *   + the recurring bills detected for that category (monthly equivalent),
+   *   rounded UP to the next Rp50.000.
+   * Only cycles fully covered by the data are used. One-off purchases far above the usual
+   * size (same rule as the projection) are left out of the median and listed.
+   * cycleOf(iso) → { from, to } is the app's pay-cycle function.
+   */
+  function budgetProposal(data, today, cycleOf, R, opts = {}) {
+    const N = opts.cycles || 3, STEP = opts.step || 50000;
+    const tx = data.transactions.filter(usable);
+    const firstDate = tx.reduce((m, t) => (t.d < m ? t.d : m), today);
+    const cycles = [];
+    let c = cycleOf(today);
+    for (let i = 0; i < 24 && cycles.length < N; i++) {
+      c = cycleOf(addDays(c.from, -1));
+      if (c.from < firstDate) break;
+      cycles.unshift(c);
+    }
+    const inCycles = tx.filter((t) => t.t === T_OUT && cycles.some((cy) => t.d >= cy.from && t.d <= cy.to));
+    const varAmts = inCycles.filter((t) => !R.isMember(t)).map((t) => t.m).sort((a, b) => a - b);
+    const q1 = qSorted(varAmts, 0.25), q3 = qSorted(varAmts, 0.75);
+    const cap = Math.max(q3 + 3 * (q3 - q1), opts.oneOffFloor || 1000000);
+    const rows = (data.budgets || []).map((b) => {
+      const per = cycles.map((cy) => {
+        const list = inCycles.filter((t) => t.c === b.category && t.d >= cy.from && t.d <= cy.to);
+        const everyday = list.filter((t) => !R.isMember(t) && t.m <= cap);
+        return { from: cy.from, to: cy.to, total: sum(list, (t) => t.m), everyday: sum(everyday, (t) => t.m) };
+      });
+      const items = R.items.filter((i) => i.type === T_OUT && i.cat === b.category);
+      const fixed = sum(items, (i) => i.monthly);
+      const everyday = per.length ? median(per.map((p) => p.everyday)) : 0;
+      const raw = everyday + fixed;
+      const proposed = raw > 0 ? Math.ceil(raw / STEP) * STEP : 0;
+      const oneOffs = inCycles.filter((t) => t.c === b.category && !R.isMember(t) && t.m > cap);
+      return { category: b.category, current: b.amount || 0, cycles: per, everyday, fixed, fixedItems: items.map((i) => i.label), raw, proposed, oneOffs };
+    });
+    const income = sum(R.items.filter((i) => i.type === T_IN), (i) => i.monthly);
+    return { cycles, step: STEP, cap, rows, income, enough: cycles.length >= 1 };
   }
 
   /* =============================================================== LPS */
@@ -370,5 +475,5 @@
     return out;
   }
 
-  root.PFAnalytics = { assets, recurring, project, budgetOutlook, lpsFlags, makeEffect, norm, keyOf, _h: { addDays, diff, median, quantile, cv } };
+  root.PFAnalytics = { assets, recurring, project, budgetOutlook, budgetProposal, lpsFlags, makeEffect, norm, keyOf, _h: { addDays, diff, median, quantile, cv } };
 })(typeof window !== 'undefined' ? window : globalThis);

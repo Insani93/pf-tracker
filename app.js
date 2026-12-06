@@ -1,12 +1,12 @@
 /* =====================================================================
- *  MonMa (formerly PF Tracker) — app.js  (v1.2.1)
+ *  MonMa (formerly PF Tracker) — app.js  (v1.3.0)
  *  Mobile-first PWA that reads/writes the "Transaksi" sheet through
  *  the Apps Script API. No build step, no framework.
  * ===================================================================== */
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.2.1';
+  const APP_VERSION = '1.3.0';
   const CFG = Object.assign(
     { API_URL: '', DISPLAY_NAME: '', DEFAULT_CYCLE_START_DAY: 25, AUTO_LOCK_MINUTES: 5 },
     window.PF_CONFIG || {}
@@ -28,6 +28,8 @@
     home: '<path d="M3.5 10.2 12 3.5l8.5 6.7V19a1.5 1.5 0 0 1-1.5 1.5h-4.2v-5.8H9.2v5.8H5A1.5 1.5 0 0 1 3.5 19z"/>',
     list: '<path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><circle cx="4.3" cy="6.5" r=".9"/><circle cx="4.3" cy="12" r=".9"/><circle cx="4.3" cy="17.5" r=".9"/>',
     insights: '<path d="M3.5 20.5h17"/><path d="m5 16.5 4.2-4.6 3.4 2.8L19 7.5"/><path d="M14.8 7.5H19v4.2"/>',
+    budget: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l6.2 5.8"/>',
+    back: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
     wallet: '<path d="M4 7v11a2 2 0 0 0 2 2h13.5v-4.5"/><path d="M19.5 11.5V8H6a2 2 0 0 1 0-4h11.5v4"/><path d="M15.5 14h5v-3h-5a1.5 1.5 0 0 0 0 3z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -218,6 +220,7 @@
 
   /* ------------------------------------------------------------------ data */
   function setData(res) {
+    if (S.bdraft && S.data && !bdChanges().length) S.bdraft = null;
     S.data = {
       meta: res.meta || {},
       accounts: res.accounts || [],
@@ -481,8 +484,8 @@
           <button class="tab" type="button" data-nav="home">${icon('home')}<span>Home</span></button>
           <button class="tab" type="button" data-nav="history">${icon('list')}<span>History</span></button>
           <button class="fab" type="button" data-action="add" aria-label="Add transaction">${icon('plus')}</button>
-          <button class="tab" type="button" data-nav="insights">${icon('insights')}<span>Insights</span></button>
-          <button class="tab" type="button" data-nav="accounts">${icon('wallet')}<span>Accounts</span></button>
+          <button class="tab" type="button" data-nav="budget">${icon('budget')}<span>Budget</span></button>
+          <button class="tab" type="button" data-nav="projection">${icon('insights')}<span>Projection</span></button>
         </nav>
       </div>`;
   }
@@ -508,8 +511,8 @@
     const g = h < 11 ? 'Good morning' : h < 15 ? 'Good afternoon' : h < 19 ? 'Good evening' : 'Good night';
     return prefs.name ? `${g}, ${prefs.name}` : g;
   }
-  function topbar(title, { settings = false, extra = '' } = {}) {
-    return `<header class="topbar">
+  function topbar(title, { settings = false, extra = '', back = '' } = {}) {
+    return `<header class="topbar">${back ? `<button class="icon-btn" type="button" data-nav="${back}" aria-label="Back">${icon('back')}</button>` : ''}
       <div class="topbar-text"><h1>${esc(title)}</h1><p class="sub" id="sync-sub">${esc(syncText())}</p></div>
       <div class="topbar-actions">${extra}
         <button class="icon-btn ${S.syncing ? 'is-spinning' : ''}" id="sync-btn" type="button" data-action="sync" aria-label="Sync now">${icon('refresh')}</button>
@@ -569,15 +572,17 @@
   }
 
   /* ================================================================ HOME */
+  // Order agreed with the user: asset value → cash flow → budget watch → projection (summary)
   VIEWS.home = () => {
     if (!S.data) return skeleton(greeting());
     const P = periodRange(), s = summarize(allTx(), P.from, P.to);
     return `${topbar(greeting(), { settings: true })}${banners()}
-      ${assetsHero()}${paretoCard()}${projectionCard()}${budgetWatchCard()}
+      ${assetsHero()}${paretoCard()}
       <h2 class="section-h">Cash flow</h2>${periodControl(P)}
-      ${flowCard(P, s)}${trendCard(P)}${categoryCard(P, s)}${recentCard()}`;
+      ${flowCard(P, s)}${statsGrid(P)}${trendCard(P)}${categoryCard(P, s)}
+      ${budgetWatchCard()}${projectionCard('summary')}`;
   };
-  AFTER.home = () => { drawProjection(); drawTrend(); };
+  AFTER.home = () => { drawTrend(); };
 
   /* ----- analytics (computed on the phone from the bootstrap data; cached until the data changes) */
   function analytics() {
@@ -590,7 +595,7 @@
       const R = A.recurring(data.transactions, t);
       const P = A.project(data, t, { recurring: R });
       const cyc = cycleRangeOf(t);
-      AMEMO = { A, R, P, cyc, B: A.budgetOutlook(data, t, cyc, P), today: t };
+      AMEMO = { A, R, P, cyc, B: A.budgetOutlook(data, t, cyc, P), BP: A.budgetProposal(data, t, cycleRangeOf, R), today: t };
     } catch (e) {
       console.error('analytics', e);
       AMEMO = { error: e };
@@ -598,16 +603,16 @@
     return AMEMO;
   }
 
-  /* ----- total assets */
+  /* ----- liquid assets first; non-liquid and total are supporting figures */
   function assetsHero() {
     const A = window.PFAnalytics;
     if (!A) return '';
     const as = A.assets(S.data.accounts, 'account');
-    return `<section class="hero" aria-label="Total assets">
-      <div class="hero-top"><span class="hero-label">Total assets</span><button class="pchip" type="button" data-nav="accounts">${plural(S.data.accounts.length, 'account', 'accounts')}</button></div>
-      <div class="hero-value">${as.total < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(as.total)))}</div>
-      <p class="hero-sub">Net worth after what you owe <b>${rp(as.netWorth)}</b></p>
-      <div class="tray"><div><span>Liquid</span><b>${rpShort(as.liquid)}</b></div><div><span>Non-liquid</span><b>${rpShort(as.nonLiquid)}</b></div><div><span>Owed</span><b>${rpShort(as.liab)}</b></div></div>
+    return `<section class="hero" aria-label="Liquid assets">
+      <div class="hero-top"><span class="hero-label">Liquid assets</span><button class="pchip" type="button" data-nav="accounts">${plural(S.data.accounts.length, 'account', 'accounts')}</button></div>
+      <div class="hero-value">${as.liquid < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(as.liquid)))}</div>
+      <p class="hero-sub">Savings, deposits, e-wallets and investments marked <i>Aset</i> in sheet Rekening</p>
+      <div class="tray"><div><span>Non-liquid</span><b>${rpShort(as.nonLiquid)}</b></div><div><span>Total assets</span><b>${rpShort(as.total)}</b></div><div><span>Owed</span><b>${rpShort(as.liab)}</b></div></div>
     </section>`;
   }
 
@@ -619,10 +624,11 @@
     const A = window.PFAnalytics;
     if (!A) return '';
     const by = PARETO_NOUN[prefs.paretoBy] ? prefs.paretoBy : 'account';
-    const as = A.assets(S.data.accounts, by);
-    const head = `<div class="card-head"><h2 class="card-title">Where it sits</h2>
+    const as = A.assets(S.data.accounts, by, { liquidOnly: true });
+    const nonLiquid = A.assets(S.data.accounts, 'account').nonLiquid;
+    const head = `<div class="card-head"><h2 class="card-title">Where your liquid assets sit</h2>
       <div class="mini-seg" role="group" aria-label="Group assets by">${PARETO_BY.map(([k, l]) => `<button type="button" data-action="pareto-by" data-v="${k}" aria-pressed="${by === k}">${l}</button>`).join('')}</div></div>`;
-    if (!as.rows.length) return `<section class="card">${head}${emptyState('No asset balances yet', 'Balances come from Saldo Final in sheet Rekening.')}</section>`;
+    if (!as.rows.length) return `<section class="card">${head}${emptyState('No liquid balances yet', 'Balances come from Saldo Final in sheet Rekening.')}</section>`;
     const label = (k) => (by === 'kind' ? KIND_LABEL[k] || k : k);
     const flags = by === 'bank' ? A.lpsFlags(S.data.accounts) : new Map();
     let n = Math.min(as.rows.length, Math.max(6, Math.min(as.n80, 8)));
@@ -648,21 +654,22 @@
         ${restFlags.length ? `<p class="lps">${icon('alert', 'ic-xs')}<span>Check LPS cover for ${esc(restFlags.join(', '))}</span></p>` : ''}</div>` : '';
     const top = as.rows[0];
     const lede = as.groups === 1 ? `All of it sits in <b>${esc(label(top.key))}</b>.`
-      : `<b>${as.n80} of ${as.groups} ${PARETO_NOUN[by]}</b> hold 80% of your assets. The largest, ${esc(label(top.key))}, holds ${pct(top.share)}.`;
+      : `<b>${as.n80} of ${as.groups} ${PARETO_NOUN[by]}</b> hold 80% of your liquid assets. The largest, ${esc(label(top.key))}, holds ${pct(top.share)}.`;
     const foot = by === 'bank'
       ? '<p class="axis-note">LPS guarantees up to Rp2 billion per depositor per bank for savings, current accounts and time deposits, as long as the interest you receive is not above the LPS guarantee rate. Interest rates aren’t in your sheet, so check those yourself.</p>'
       : '<p class="axis-note">Each bar starts where the previous one ends, so together they reach 100%. The notch marks 80%.</p>';
+    const nlNote = nonLiquid > 0 ? `<p class="axis-note">Not included: non-liquid assets such as pension funds, ${rpShort(nonLiquid)}.</p>` : '';
     return `<section class="card">${head}<p class="lede">${lede}</p><div class="prows">${rows}${other}</div>
-      <div class="axis80" aria-hidden="true"><span>0%</span><span class="a80">80%</span><span>100%</span></div>${foot}</section>`;
+      <div class="axis80" aria-hidden="true"><span>0%</span><span class="a80">80%</span><span>100%</span></div>${foot}${nlNote}</section>`;
   }
 
-  /* ----- 30-day projection */
-  function projectionCard() {
+  /* ----- 30-day projection: 'summary' on Home, 'full' in the Projection tab */
+  function projectionCard(mode = 'full') {
     const X = analytics();
     if (!X || X.error) return '';
-    const P = X.P;
+    const P = X.P, full = mode === 'full';
     const head = `<div class="card-head"><div><h2 class="card-title">Next 30 days</h2><p class="card-sub">Projected liquid balance, ${esc(fmtD(addDays(P.today, 1)))} – ${esc(fmtD(P.end))}</p></div>
-      <button class="icon-btn icon-btn--sm" type="button" data-action="proj-how" aria-label="How the projection works">${icon('info', 'ic-sm')}</button></div>`;
+      ${full ? `<button class="icon-btn icon-btn--sm" type="button" data-action="proj-how" aria-label="How the projection works">${icon('info', 'ic-sm')}</button>` : `<span class="icon-well">${icon('insights', 'ic-sm')}</span>`}</div>`;
     const firstTx = S.data.transactions.reduce((m, t) => (t.d < m ? t.d : m), P.today);
     if (daysBetween(firstTx, P.today) < 21) return `<section class="card">${head}${emptyState('Not enough history yet', 'The projection needs about 3 weeks of transactions to learn your spending pattern.')}</section>`;
     const lowNote = P.lowest ? (() => {
@@ -670,22 +677,61 @@
       const nx = P.events.find((e) => e.d > P.lowest.d && e.amount > 0);
       return `<div class="callout">${icon('calendar', 'ic-sm')}<span>Tightest day is <b>${esc(fmtD(P.lowest.d))}</b> at about <b>${rpShort(P.lowest.v)}</b>${nx ? `, just before ${esc(nx.label)} on ${esc(fmtD(nx.d))}` : ''}.</span></div>`;
     })() : '';
-    const big = P.events.filter((e) => Math.abs(e.amount) >= 250000);
-    const evs = big.slice(0, 5).map((e) => `<div class="ev"><span class="ev-d">${esc(fmtD(e.d))}</span><span class="ev-n">${esc(e.label)}</span><span class="ev-a ${e.amount > 0 ? 'is-in' : ''}">${e.amount > 0 ? '+' : ''}${rpShort(e.amount)}</span></div>`).join('');
-    const smaller = P.events.length - Math.min(5, big.length);
-    return `<section class="card" aria-label="30-day projection">${head}
-      <div class="proj-big"><span class="v">${rpShort(P.endMid)}</span><span class="k">expected on ${esc(fmtD(P.end))}</span></div>
+    const incomeEv = P.events.filter((e) => e.amount > 0).sort((a, b) => b.amount - a.amount)[0];
+    const top = `<div class="proj-big"><span class="v">${rpShort(P.endMid)}</span><span class="k">expected on ${esc(fmtD(P.end))}</span></div>
       <p class="range">Likely between ${rpShort(P.endLow)} and ${rpShort(P.endHigh)}</p>
       <div class="tray tray--flows"><div><span>Coming in</span><b class="is-in">${P.income ? '+' : ''}${rpShort(P.income)}</b></div><div><span>Going out</span><b>${rpShort(-P.out.p50)}</b></div>
-        <div><span>Net</span><b class="${P.net < 0 ? 'is-neg' : ''}">${P.net > 0 ? '+' : ''}${rpShort(P.net)}</b></div></div>
+        <div><span>Net</span><b class="${P.net < 0 ? 'is-neg' : ''}">${P.net > 0 ? '+' : ''}${rpShort(P.net)}</b></div></div>`;
+    if (!full) {
+      return `<section class="card" aria-label="30-day projection summary">${head}${top}${lowNote}
+        <p class="method">${incomeEv ? `Includes ${esc(incomeEv.label)} on ${esc(fmtD(incomeEv.d))} and ${plural(P.events.length - 1, 'other scheduled item', 'other scheduled items')}.` : `Includes ${plural(P.events.length, 'scheduled item', 'scheduled items')}.`}</p>
+        <button class="btn btn-ghost btn-block mt" type="button" data-nav="projection">Open projection</button></section>`;
+    }
+    return `<section class="card" aria-label="30-day projection">${head}${top}
       <div class="chart-box chart-box--proj"><canvas id="proj-canvas" role="img" aria-label="Liquid balance, last 30 days and projected next 30 days"></canvas></div>
       <div class="legend"><span class="lg"><i class="lg-line"></i>Actual</span><span class="lg"><i class="lg-line lg-line--dash"></i>Projected</span><span class="lg"><i class="lg-band"></i>Likely range</span><span class="lg"><i class="lg-pay"></i>Income</span></div>
       ${lowNote}
-      ${evs ? `<div class="events">${evs}</div>${smaller > 0 ? `<p class="muted small">Plus ${plural(smaller, 'smaller scheduled item', 'smaller scheduled items')}.</p>` : ''}` : ''}
       <details class="table-toggle"><summary>Show as table</summary><div id="proj-table"></div></details>
       <p class="method">Built from ${plural(P.method.recurring, 'recurring item', 'recurring items')} on their next dates, plus ${NF.format(P.method.sims)} simulations of your everyday spending over the last ${P.method.histDays} days. Irregular income is left out. <button class="link link--inline" type="button" data-action="proj-how">How it works</button></p>
     </section>`;
   }
+  function scheduleCard() {
+    const X = analytics();
+    if (!X || X.error) return '';
+    const P = X.P;
+    const head = `<div class="card-head"><div><h2 class="card-title">Scheduled</h2><p class="card-sub">Recurring items expected by ${esc(fmtD(P.end))}, at their usual amount</p></div><span class="icon-well">${icon('calendar', 'ic-sm')}</span></div>`;
+    if (!P.events.length) return `<section class="card">${head}<p class="muted">Nothing recurring is due in the next 30 days.</p></section>`;
+    const inSum = sum(P.events.filter((e) => e.amount > 0), (e) => e.amount), outSum = -sum(P.events.filter((e) => e.amount < 0), (e) => e.amount);
+    return `<section class="card">${head}
+      <div class="tray tray--flows"><div><span>Coming in</span><b class="is-in">+${rpShort(inSum)}</b></div><div><span>Going out</span><b>${rpShort(-outSum)}</b></div><div><span>Items</span><b>${P.events.length}</b></div></div>
+      <div class="events">${P.events.map((e) => `<div class="ev"><span class="ev-d">${esc(fmtD(e.d))}</span><span class="ev-n">${esc(e.label)}</span><span class="ev-a ${e.amount > 0 ? 'is-in' : ''}">${e.amount > 0 ? '+' : ''}${rpShort(e.amount)}</span></div>`).join('')}</div>
+      <p class="method">Transfers between your own liquid accounts aren’t listed, because they don’t change the balance. Something missing? Record it with the same description each time, so it is recognised as recurring.</p></section>`;
+  }
+  VIEWS.projection = () => {
+    if (!S.data) return skeleton('Projection');
+    return `${topbar('Projection')}${banners()}${projectionCard('full')}${scheduleCard()}${recurringCard()}${habitsCard()}`;
+  };
+  AFTER.projection = () => { drawProjection(); };
+
+  /* ----- quick statistics for the selected period (formerly in Insights) */
+  function statsGrid(P) {
+    const I = insightsFor(P);
+    const stat = (k, v, sub) => `<div class="stat"><span class="stat-k">${k}</span><span class="stat-v">${v}</span><span class="stat-s">${sub}</span></div>`;
+    const delta = (cur, prev, spending) => {
+      if (!prev) return cur ? 'New' : '—';
+      const d = (cur - prev) / prev, up = d > 0;
+      if (Math.abs(d) < 0.005) return 'No change';
+      const good = spending ? !up : up;
+      return `<span class="delta ${good ? 'delta--good' : 'delta--bad'}">${icon(up ? 'up' : 'down')}${up ? '+' : '−'}${pct(Math.abs(d))}</span>`;
+    };
+    return `<div class="stats">
+      ${stat('Biggest category', I.top ? esc(I.top.cat) : '—', I.top ? `${rpShort(I.top.v)}, ${pct(I.top.share)} of spending` : 'No expenses in this period')}
+      ${stat('Daily average', rpShort(I.avgDaily), `Spending over ${plural(I.effDays, 'day', 'days')}`)}
+      ${stat(`Spending vs ${P.prevName}`, delta(I.cur.exp, I.prev.exp, true), `${rpShort(I.cur.exp)} vs ${rpShort(I.prev.exp)}${I.like ? ' at the same point' : ''}`)}
+      ${stat('Savings rate', I.savings !== null ? pct(I.savings, 1) : '—', I.savings !== null ? `${rpShort(I.cur.net)} kept from ${rpShort(I.cur.inc)}` : 'No income in this period')}
+    </div>`;
+  }
+
   function drawProjection() {
     const box = $('#proj-canvas');
     const X = analytics();
@@ -757,7 +803,7 @@
     openSheet(`<h2 class="sheet-title">How the projection works</h2>
       <div class="prose">
         <p><b>Starting point.</b> ${rp(P.start)}: every account marked <i>Aset</i> in sheet Rekening, minus what you owe on accounts marked <i>Liabilitas</i> (Saldo Final). Transfers between these accounts don’t change it.</p>
-        <p><b>Recurring items.</b> ${plural(m.recurring, 'pattern', 'patterns')} from the last 6 months (listed in Insights) are placed on their next dates at their usual amount, the median of the last 3 times.</p>
+        <p><b>Recurring items.</b> ${plural(m.recurring, 'pattern', 'patterns')} from the last 6 months (listed below the chart) are placed on their next dates at their usual amount, the median of the last 3 times.</p>
         <p><b>Everyday spending.</b> Each future day borrows a real day from your last ${m.histDays} days that fell on the same weekday. This runs ${NF.format(m.sims)} times. The dashed line is the middle result; the shaded band covers 8 out of 10 runs.</p>
         <p><b>Left out on purpose.</b> Income that doesn’t repeat, like bonuses or refunds, so the estimate stays on the safe side.${m.oneOffs.length ? ` Also ${plural(m.oneOffs.length, 'one-off purchase', 'one-off purchases')} above ${rp(m.oneOffCap)}, so they aren’t repeated:</p><ul>${one}</ul><p>` : ''}</p>
         <p class="muted">This is an estimate, not a bookkeeping figure. It updates every time the app syncs.</p>
@@ -789,7 +835,7 @@
     if (!risk.length && !close.length) return `<section class="card">${head}<p class="ok-line">${icon('check', 'ic-sm')}<span>All ${plural(X.B.length, 'budget', 'budgets')} are on track for this cycle.</span></p></section>`;
     const list = risk.concat(close);
     return `<section class="card ${risk.length ? 'card--warn' : ''}">${head}${list.slice(0, 4).map((b) => budgetRow(b, X.cyc)).join('')}
-      <button class="link" type="button" data-nav="insights">${list.length > 4 ? `See all ${list.length} in Insights` : 'See every budget in Insights'}</button></section>`;
+      <button class="link" type="button" data-nav="budget">${list.length > 4 ? `See all ${list.length} in Budget` : 'Open Budget'}</button></section>`;
   }
 
   /* ----- cash flow for the selected period */
@@ -972,7 +1018,7 @@
       <div class="search">${icon('search')}<input id="h-q" class="input" type="search" placeholder="Search notes, categories, accounts, amounts" value="${esc(H.q)}" autocomplete="off" enterkeyhint="search" aria-label="Search transactions"></div>
       <div class="chips scroll hist-types">${types.map(([v, l]) => `<button class="chip" type="button" data-action="h-type" data-v="${v}" aria-pressed="${H.type === v}">${l}</button>`).join('')}</div>
       ${active.length ? `<div class="active-filters">${active.map(([k, l]) => `<button class="fchip" type="button" data-action="h-clear" data-k="${k}" aria-label="Remove filter ${esc(l)}"><span>${esc(l)}</span>${icon('x', 'ic-xs')}</button>`).join('')}</div>` : ''}
-      <div id="h-results"></div>`;
+      ${issuesCard()}<div id="h-results"></div>`;
   };
   AFTER.history = () => renderHistResults();
 
@@ -1021,37 +1067,105 @@
       <div class="sheet-actions"><button class="btn btn-ghost" type="button" data-action="hf-reset">Reset</button><button class="btn btn-primary" type="button" data-action="hf-apply">Show results</button></div>`);
   }
 
-  /* ============================================================ INSIGHTS */
-  VIEWS.insights = () => {
-    if (!S.data) return skeleton('Insights');
-    const P = periodRange(), I = insightsFor(P);
-    const stat = (k, v, s, label = '') => `<div class="stat" ${label ? `aria-label="${esc(label)}"` : ''}><span class="stat-k">${k}</span><span class="stat-v">${v}</span><span class="stat-s">${s}</span></div>`;
-    const delta = (cur, prev, spending) => {
-      if (!prev) return cur ? 'New' : '—';
-      const d = (cur - prev) / prev, up = d > 0;
-      if (Math.abs(d) < 0.005) return 'No change';
-      const good = spending ? !up : up;
-      return `<span class="delta ${Math.abs(d) < 0.005 ? '' : good ? 'delta--good' : 'delta--bad'}">${icon(up ? 'up' : 'down')}${up ? '+' : '−'}${pct(Math.abs(d))}</span>`;
-    };
-    const likeTxt = I.like ? ' at the same point' : '';
-    return `${topbar('Insights')}${banners()}${periodControl(P)}
-      <div class="stats">
-        ${stat('Biggest category', I.top ? esc(I.top.cat) : '—', I.top ? `${rp(I.top.v)} · ${pct(I.top.share)} of spending` : 'No expenses in this period')}
-        ${stat('Daily average', rp(I.avgDaily), `Spending over ${plural(I.effDays, 'day', 'days')}`)}
-        ${stat(`Spending vs ${P.prevName}`, delta(I.cur.exp, I.prev.exp, true), `${rp(I.cur.exp)} vs ${rp(I.prev.exp)}${likeTxt}`)}
-        ${stat(`Income vs ${P.prevName}`, delta(I.cur.inc, I.prev.inc, false), `${rp(I.cur.inc)} vs ${rp(I.prev.inc)}${likeTxt}`)}
-        ${I.projection !== null
-          ? stat('Projected spending', rp(I.projection), `By ${fmtD(P.to)} if you keep today’s pace`)
-          : stat('Transactions', NF.format(I.cur.n), `In ${esc(P.sub)}`)}
-        ${stat('Savings rate', I.savings !== null ? pct(I.savings, 1) : '—', I.savings !== null ? `${rp(I.cur.net)} kept from ${rp(I.cur.inc)}` : 'No income in this period')}
-      </div>
-      ${recurringCard()}${habitsCard()}${budgetCard()}${largestCard(P)}${issuesCard()}`;
+  /* ============================================================== BUDGET */
+  // Budget tab: this cycle's position + a proposal from the trend that you can adjust and save to sheet Anggaran.
+  VIEWS.budget = () => {
+    if (!S.data) return skeleton('Budget');
+    return `${topbar('Budget')}${banners()}${budgetCard()}${proposalCard()}`;
   };
+  function bdraft() {
+    if (!S.bdraft) S.bdraft = Object.fromEntries(S.data.budgets.map((b) => [b.category, Math.round(b.amount || 0)]));
+    return S.bdraft;
+  }
+  const bdChanges = () => { const D = bdraft(); return S.data.budgets.filter((b) => D[b.category] !== Math.round(b.amount || 0)); };
+  function proposalCard() {
+    const X = analytics();
+    if (!X || X.error || !S.data.budgets.length) return '';
+    const BP = X.BP, D = bdraft();
+    const head = `<div class="card-head"><div><h2 class="card-title">Plan your monthly budget</h2><p class="card-sub">${BP.cycles.length
+      ? `Proposed from ${plural(BP.cycles.length, 'complete pay cycle', 'complete pay cycles')}, ${esc(fmtRange(BP.cycles[0].from, BP.cycles[BP.cycles.length - 1].to))}`
+      : 'Proposals need one complete pay cycle of data'}</p></div><span class="icon-well">${icon('budget', 'ic-sm')}</span></div>`;
+    if (!BP.enough) return `<section class="card">${head}${emptyState('Not enough history yet', 'A proposal needs at least one complete pay cycle of transactions. You can still set amounts yourself below.')}${BP.rows.map((r) => bpRow(r, D, false)).join('')}${bpFoot()}</section>`;
+    const draftTotal = sum(BP.rows, (r) => D[r.category] || 0), sheetTotal = sum(BP.rows, (r) => r.current), propTotal = sum(BP.rows, (r) => r.proposed);
+    const left = BP.income - draftTotal;
+    const incomeLine = BP.income > 0
+      ? (left >= 0
+        ? `<p class="ok-line">${icon('check', 'ic-sm')}<span>This plan leaves about <b>${rpShort(left)}</b> a month (${pct(left / BP.income)}) of your regular income for saving.</span></p>`
+        : `<div class="callout callout--warn">${icon('alert', 'ic-sm')}<span>This plan is <b>${rpShort(-left)}</b> above your regular income each month.</span></div>`)
+      : '';
+    return `<section class="card" id="bp-card">${head}
+      <div class="tray"><div><span>Your plan</span><b>${rpShort(draftTotal)}</b></div><div><span>Proposed</span><b>${rpShort(propTotal)}</b></div><div><span>In sheet now</span><b>${rpShort(sheetTotal)}</b></div></div>
+      ${BP.income > 0 ? `<p class="method">Regular income detected: ${rpShort(BP.income)} a month (salary and other recurring income).</p>` : ''}
+      ${incomeLine}
+      <div class="bp-actions"><button class="btn btn-ghost btn-sm" type="button" data-action="bd-use-all">Use all proposals</button><button class="btn btn-ghost btn-sm" type="button" data-action="bd-reset">Back to sheet values</button></div>
+      ${BP.rows.map((r) => bpRow(r, D, true)).join('')}
+      ${bpFoot()}
+      <p class="method">How the proposal works: the middle value (median) of each category’s everyday spending over the complete pay cycles, plus its recurring bills, rounded up to the next Rp50.000. One-off purchases above ${rpShort(BP.cap)} are left out and listed, so adjust for those yourself.</p>
+    </section>`;
+  }
+  function bpRow(r, D, withProposal) {
+    const v = D[r.category] || 0, changed = v !== Math.round(r.current);
+    const cyc = r.cycles.map((c) => `<span>${esc(fmtRange(c.from, c.to))}: <b>${rpShort(c.total)}</b></span>`).join('');
+    const why = withProposal ? `Proposal ${rp(r.proposed)} = everyday ${rpShort(r.everyday)}${r.fixed ? ` + recurring ${rpShort(r.fixed)} (${esc(r.fixedItems.slice(0, 3).join(', '))}${r.fixedItems.length > 3 ? ', …' : ''})` : ''}` : '';
+    const one = r.oneOffs.length ? `<p class="bprow-note">${icon('info', 'ic-xs')}<span>Left out as one-off: ${r.oneOffs.slice(0, 2).map((t) => `${esc(t.n || t.c)} ${rpShort(t.m)} (${esc(fmtD(t.d))})`).join('; ')}${r.oneOffs.length > 2 ? '; …' : ''}</span></p>` : '';
+    return `<div class="bprow ${changed ? 'is-changed' : ''}">
+      <div class="bprow-top"><span class="bprow-name">${esc(r.category)}</span>${changed ? '<span class="tag tag--edit">Edited</span>' : ''}</div>
+      ${withProposal && cyc ? `<p class="bprow-hist">${cyc}</p>` : ''}
+      ${why ? `<p class="bprow-why">${why}</p>` : ''}${one}
+      <div class="bprow-ctl">
+        <button class="step" type="button" data-action="bd-step" data-cat="${esc(r.category)}" data-dir="-1" aria-label="Lower ${esc(r.category)} by Rp50.000">−</button>
+        <label class="money-in"><span>Rp</span><input class="bd-input" inputmode="numeric" autocomplete="off" data-change="bd-input" data-cat="${esc(r.category)}" value="${NF.format(v)}" aria-label="Monthly budget for ${esc(r.category)}"></label>
+        <button class="step" type="button" data-action="bd-step" data-cat="${esc(r.category)}" data-dir="1" aria-label="Raise ${esc(r.category)} by Rp50.000">+</button>
+      </div>
+      <div class="bprow-foot"><span>In sheet ${rp(r.current)}</span>${withProposal ? (v !== r.proposed ? `<button class="link" type="button" data-action="bd-use" data-cat="${esc(r.category)}">Use ${rpShort(r.proposed)}</button>` : `<span class="st--good">${icon('check', 'ic-xs')} Matches proposal</span>`) : ''}</div>
+    </div>`;
+  }
+  function bpFoot() {
+    const n = bdChanges().length;
+    return `<div class="bp-save"><button class="btn btn-primary btn-block" type="button" data-action="bd-save" ${n ? '' : 'disabled'}>${n ? `Save ${plural(n, 'change', 'changes')} to sheet Anggaran` : 'No changes to save'}</button>
+      <p class="method">Saving writes only column B (Anggaran Bulanan) of sheet Anggaran. Everything else in the sheet stays as it is.</p></div>`;
+  }
+  function bdSet(cat, v) {
+    const D = bdraft();
+    D[cat] = Math.max(0, Math.min(1e12, Math.round(Number(v) || 0)));
+    render();
+  }
+  async function saveBudgets(btn) {
+    const D = bdraft(), changes = bdChanges();
+    if (!changes.length) return;
+    if (!DEMO && !navigator.onLine) { toast('You’re offline. Budgets are saved straight to the sheet, so connect first.', 'error'); return; }
+    const list = changes.map((b) => `<div class="dlg-row"><span>${esc(b.category)}</span><span>${rpShort(b.amount)} → <b>${rpShort(D[b.category])}</b></span></div>`).join('');
+    const ok = await confirmDialog({ title: `Save ${plural(changes.length, 'budget', 'budgets')} to the sheet?`, body: `${list}<p class="muted small mt">Column B of sheet Anggaran will be updated.</p>`, ok: 'Save to sheet' });
+    if (!ok) return;
+    setBusy(btn, true);
+    try {
+      const res = await api('setBudgets', { items: changes.map((b) => ({ category: b.category, amount: D[b.category], expected: Math.round(b.amount || 0) })) });
+      S.data.budgets = res.budgets || S.data.budgets;
+      S.bdraft = null;
+      invalidate(); saveCache();
+      render();
+      toast(`${plural(res.saved || changes.length, 'budget', 'budgets')} saved to sheet Anggaran`, 'success');
+    } catch (e) {
+      setBusy(btn, false);
+      if (e.code === 'CONFLICT') {
+        const fresh = (e.data && e.data.budgets) || null;
+        if (fresh) { S.data.budgets = fresh; invalidate(); render(); }
+        toast('Some budgets were changed in the sheet. The app now shows the sheet values next to your plan. Review and save again.', 'error', { duration: 8000 });
+        return;
+      }
+      if (e.code === 'BAD_REQUEST' && /unknown action/i.test(e.message || '')) {
+        await confirmDialog({ title: 'Update Code.gs first', body: 'Saving budgets needs the new Code.gs (version 1.1.0) in Apps Script. Paste it, then Deploy → Manage deployments → Edit → Version: New version → Deploy. The Web App URL stays the same.', ok: 'OK', cancel: 'Close' });
+        return;
+      }
+      handleWriteError(e);
+    }
+  }
 
   /* ----- recurring transactions & habits */
   const ORD = (n) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
   const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   function cadenceText(i) {
+    if (i.cadence === 'monthly' && i.loose) return i.anchors.length === 1 ? `Monthly, usually around the ${ORD(i.anchors[0])}` : `Twice a month, around the ${ORD(i.anchors[0])} and ${ORD(i.anchors[1])}`;
     if (i.cadence === 'monthly') return i.anchors.length === 1 ? `Monthly on the ${ORD(i.anchors[0])}` : `${i.anchors.length} times a month (${i.anchors.join(', ')})`;
     if (i.cadence === 'weekly') return `Every ${DAY_NAMES[i.dow]}`;
     if (i.cadence === 'biweekly') return 'Every 2 weeks';
@@ -1084,7 +1198,7 @@
     return `<section class="card">${head}
       <div class="tray"><div><span>In, monthly</span><b class="is-in">${rpShort(mIn)}</b></div><div><span>Out, monthly</span><b>${rpShort(mOut)}</b></div><div><span>Out vs in</span><b>${mIn ? pct(mOut / mIn) : '—'}</b></div></div>
       ${body}${hidden || S.recAll ? `<button class="more-btn" type="button" data-action="rec-more">${S.recAll ? 'Show fewer' : `Show ${hidden} more`}</button>` : ''}
-      <p class="method">A pattern needs 2 to 3 hits on the same day of the month, or a steady weekly rhythm, and must still be active. Transfers between your own accounts don’t change your total. Tap a row to see its history.</p></section>`;
+      <p class="method">A pattern needs 2 to 3 hits on about the same day each month, or a steady weekly rhythm, and must still be active. Similar descriptions such as “Gaji” and “Gaji Bulanan” count as one. Tap a row to see its history.</p></section>`;
   }
   function habitsCard() {
     const X = analytics();
@@ -1110,7 +1224,7 @@
       .map((b) => `<div class="brow"><div class="brow-top"><span class="brow-name">${esc(b.category)}</span><span class="brow-val">${rpShort(s.byCat.get(b.category))} spent</span></div>
         <div class="brow-st">${icon('info', 'ic-xs')}<span>No budget set in sheet Anggaran</span></div></div>`).join('');
     const projTotal = sum(outlook, (b) => b.projected);
-    return `<section class="card"><div class="card-head"><div><h2 class="card-title">Budget this month</h2><p class="card-sub">${esc(fmtRange(r.from, r.to))}, from sheet Anggaran</p></div></div>
+    return `<section class="card"><div class="card-head"><div><h2 class="card-title">This pay cycle</h2><p class="card-sub">${esc(fmtRange(r.from, r.to))}, against sheet Anggaran</p></div></div>
       <div class="budget-total"><span>${rp(totalS)} of ${rp(totalB)}</span><b>${totalB ? pct(totalS / totalB) : '—'}</b></div>
       <div class="track ${totalS > totalB ? 'track--crit' : ''}"><i style="width:${totalB ? Math.min(100, (totalS / totalB) * 100) : 0}%"></i></div>
       ${outlook.length ? `<p class="muted small mt">At your current pace, budgeted categories end the cycle at about ${rpShort(projTotal)}. The lighter part of each bar is that projection.</p>` : ''}
@@ -1156,7 +1270,7 @@
             <span class="acc-bal ${isDebt && a.balance ? 'acc-bal--debt' : ''}">${isDebt && a.balance ? `Owed ${rp(a.balance)}` : rp(a.balance)}</span></button>`;
         }).join('')}</div>`;
     }).join('');
-    return `${topbar('Accounts', { settings: true })}${banners()}
+    return `${topbar('Accounts', { back: 'home' })}${banners()}
       <section class="hero" aria-label="Net worth"><div class="hero-top"><span class="hero-label">Net worth</span><span class="pchip">${plural(accs.length, 'account', 'accounts')}</span></div>
         <div class="hero-value">${nw < 0 ? '−' : ''}<span class="cur">Rp</span>${NF.format(Math.abs(Math.round(nw)))}</div>
         <div class="tray"><div><span>Liquid</span><b>${rpShort(liquid)}</b></div><div><span>Non-liquid</span><b>${rpShort(nonLiquid)}</b></div><div><span>Owed</span><b>${rpShort(liab)}</b></div></div></section>
@@ -1648,6 +1762,11 @@
     },
     'trend': (el) => { S.trend = el.dataset.v; render(); },
     'pareto-by': (el) => { prefs.paretoBy = el.dataset.v; savePrefs(); render(); },
+    'bd-step': (el) => { const D = bdraft(), st = (analytics() || {}).BP ? analytics().BP.step : 50000; const cur = D[el.dataset.cat] || 0; bdSet(el.dataset.cat, Number(el.dataset.dir) > 0 ? Math.floor(cur / st) * st + st : Math.ceil(cur / st) * st - st); },
+    'bd-use': (el) => { const r = analytics().BP.rows.find((x) => x.category === el.dataset.cat); if (r) bdSet(r.category, r.proposed); },
+    'bd-use-all': () => { const D = bdraft(); analytics().BP.rows.forEach((r) => { D[r.category] = r.proposed; }); render(); toast('All proposals applied to your plan. Review, then save.', 'info'); },
+    'bd-reset': () => { S.bdraft = null; render(); },
+    'bd-save': (el) => saveBudgets(el),
     'proj-how': () => openProjectionHow(),
     'rec-more': () => { S.recAll = !S.recAll; render(); },
     'rec-open': (el) => { Object.assign(S.hist, { q: el.dataset.q || '', type: el.dataset.t || 'all', cat: '', acc: '', from: '', to: '', limit: 60 }); go('history'); },
@@ -1765,6 +1884,7 @@
       case 'set-cycle': prefs.cycleStart = Number(v); savePrefs(); $('#cyc-note').textContent = cycleNote(); render(); break;
       case 'set-name': prefs.name = v.trim().slice(0, 24); savePrefs(); render(); break;
       case 'set-autolock': prefs.autoLock = Number(v); savePrefs(); break;
+      case 'bd-input': bdSet(el.dataset.cat, String(v).replace(/[^\d]/g, '')); break;
       default: break;
     }
   }

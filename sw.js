@@ -4,11 +4,11 @@
  *  are never cached (they go straight to the network).
  *  ► When you upload a new version of any file, bump VERSION below.
  * ===================================================================== */
-const VERSION = 'monma-v1.2.1';
+const VERSION = 'monma-v1.3.0';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './analytics.js', './config.js', './demo.js', './manifest.webmanifest',
   './chart.umd.min.js', './plus-jakarta-sans.woff2',
-  './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon-32.png',
+  './monma-192.png', './monma-512.png', './monma-maskable-512.png', './monma-apple-touch.png', './monma-32.png',
 ];
 
 self.addEventListener('install', (e) => {

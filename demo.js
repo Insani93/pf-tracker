@@ -128,7 +128,7 @@ window.PFDemo = (() => {
         meta: { spreadsheet: 'Demo spreadsheet (sample data)', timeZone: 'Asia/Jakarta', serverTime: new Date().toISOString(), version: 'demo', security: { failedAttempts: 0 } },
         accounts: accounts(s),
         categories: { all: CATS, expense: CATS.slice(0, 11), income: CATS.slice(11, 15), transfer: 'Transfer Antar Rekening' },
-        budgets: CATS.slice(0, 11).map((c, i) => ({ category: c, amount: BUDGETS[i] })),
+        budgets: budgetsOf(s),
         transactions: s.tx.map((t) => Object.assign({}, t)),
         issues: [],
       };
@@ -151,7 +151,24 @@ window.PFDemo = (() => {
       reindex(s); save(s);
       return { ok: true, tx: Object.assign({}, s.tx.find((t) => t.id === p.id)), accounts: accounts(s) };
     }
+    if (action === 'setBudgets') {
+      const cur = budgetsOf(s), items = Array.isArray(p.items) ? p.items : [];
+      if (!items.length) throw fail('VALIDATION', 'There is no budget to save.');
+      const conflicts = [];
+      for (const it of items) {
+        const b = cur.find((x) => x.category === it.category);
+        if (!b) throw fail('VALIDATION', `Category "${it.category}" is not in sheet Anggaran.`);
+        if (!(Number(it.amount) >= 0) || Math.round(it.amount) !== Number(it.amount)) throw fail('VALIDATION', `The budget for "${it.category}" must be a whole rupiah amount.`);
+        if (it.expected != null && Number(it.expected) !== b.amount) conflicts.push({ category: b.category, sheet: b.amount });
+      }
+      if (conflicts.length) throw Object.assign(fail('CONFLICT', 'Budgets were changed in the sheet after the app loaded them. Review and save again.'), { data: { conflicts, budgets: cur } });
+      s.budgets = Object.fromEntries(cur.map((b) => [b.category, b.amount]));
+      for (const it of items) s.budgets[it.category] = Number(it.amount);
+      save(s);
+      return { ok: true, saved: items.length, budgets: budgetsOf(s) };
+    }
     throw fail('BAD_REQUEST', 'Unknown action');
   }
+  function budgetsOf(s) { return CATS.slice(0, 11).map((c, i) => ({ category: c, amount: s.budgets && c in s.budgets ? s.budgets[c] : BUDGETS[i] })); }
   return { handle };
 })();
