@@ -136,7 +136,7 @@ window.PFDemo = (() => {
     if (action === 'add') {
       const existing = s.tx.find((t) => t.id === p.id);
       if (existing) return { ok: true, duplicate: true, tx: existing, accounts: accounts(s) };
-      const tx = Object.assign({ id: p.id || id(), row: 0 }, validate(p));
+      const tx = Object.assign({ id: p.id || id(), row: 0 }, validate(p), receiptOf(p.receipt) ? { r: receiptOf(p.receipt) } : {});
       const after = s.tx.filter((t) => t.d <= tx.d).length;
       s.tx.splice(after, 0, tx); s.tx.forEach((t, i) => { t.row = 5 + i; });
       save(s);
@@ -148,6 +148,7 @@ window.PFDemo = (() => {
       if (p.expected && !same(s.tx[i], p.expected)) throw fail('CONFLICT', 'This transaction was changed in the spreadsheet after you opened it');
       if (action === 'delete') { s.tx.splice(i, 1); reindex(s); save(s); return { ok: true, id: p.id, accounts: accounts(s) }; }
       Object.assign(s.tx[i], validate(p));
+      if (p.receipt !== undefined) s.tx[i].r = receiptOf(p.receipt);
       reindex(s); save(s);
       return { ok: true, tx: Object.assign({}, s.tx.find((t) => t.id === p.id)), accounts: accounts(s) };
     }
@@ -167,7 +168,23 @@ window.PFDemo = (() => {
       save(s);
       return { ok: true, saved: items.length, budgets: budgetsOf(s) };
     }
+    if (action === 'scanReceipt') {
+      if (!/^image\/(jpeg|png|webp)$/.test(p.mime || '') || !p.image) throw fail('VALIDATION', 'Send the receipt as a JPEG, PNG or WebP photo.');
+      await new Promise((r) => setTimeout(r, 1400)); // Drive OCR takes a few seconds
+      const rid = 'demo-' + id();
+      return { ok: true, text: sampleReceipt(), receipt: { id: rid, url: 'https://drive.google.com/file/d/' + rid + '/view', name: 'Struk (demo).jpg' } };
+    }
+    if (action === 'discardReceipt') return { ok: true };
     throw fail('BAD_REQUEST', 'Unknown action');
+  }
+  const receiptOf = (v) => (/^https:\/\/(drive|docs)\.google\.com\//.test(String(v || '')) ? String(v) : '');
+  // Sample text in the shape Google Drive OCR returns for a minimarket receipt (synthetic)
+  function sampleReceipt() {
+    const d = new Date();
+    const dt = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}-${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return ['INDOMARET', 'PT. INDOMARCO PRISMATAMA', 'JL. CONTOH RAYA NO. 1', 'NPWP: 01.000.000.0-000.000', dt + ' 2.0.27 DEMO/01',
+      'AQUA 600ML 2 3.500 7.000', 'INDOMIE GORENG 5 3.100 15.500', 'ROTI TAWAR 1 23.000 23.000',
+      'HARGA JUAL : 45.500', 'TOTAL : 45.500', 'NON TUNAI : 45.500', 'GOPAY', 'PPN : 4.103', 'TERIMA KASIH'].join('\n');
   }
   function budgetsOf(s) { return CATS.slice(0, 11).map((c, i) => ({ category: c, amount: s.budgets && c in s.budgets ? s.budgets[c] : BUDGETS[i] })); }
   return { handle };

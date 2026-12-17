@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const CFG = Object.assign(
     { API_URL: '', DISPLAY_NAME: '', DEFAULT_CYCLE_START_DAY: 25, AUTO_LOCK_MINUTES: 5 },
     window.PF_CONFIG || {}
@@ -55,6 +55,11 @@
     down: '<path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/>',
     repeat: '<path d="M4 10.5V9a3 3 0 0 1 3-3h12l-3-3"/><path d="M20 13.5V15a3 3 0 0 1-3 3H5l3 3"/>',
     coffee: '<path d="M4.5 9.5h12v4.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z"/><path d="M16.5 11h1.5a2.5 2.5 0 0 1 0 5h-1.7"/><path d="M8.5 3.5v2.5M12.5 3.5v2.5"/>',
+    mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5M8.5 20.5h7"/>',
+    receipt: '<path d="M6 3.5h12v17l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3-2 1.3z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>',
+    camera: '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.3l1.4-2h5.6l1.4 2h2.3A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.3"/>',
+    image: '<rect x="4" y="4.5" width="16" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.6"/><path d="m4.5 17 4.5-4.5 3.5 3.5 2.5-2.5 4.5 4.5"/>',
+    clip: '<path d="M16.5 8.5 9.8 15.2a1.9 1.9 0 0 1-2.7-2.7l7.3-7.3a3.3 3.3 0 0 1 4.7 4.7l-7.6 7.6a4.8 4.8 0 0 1-6.8-6.8L11 4.5"/>',
     logo: '<path d="M4 20.5h16"/><path d="m4.5 15.5 4.5-4.5 3.5 3L19.5 7"/><circle cx="19.5" cy="7" r="1.2" fill="currentColor"/>',
   };
   const icon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -198,7 +203,7 @@
     const key = keyOverride || S.accessKey;
     if (DEMO) return window.PFDemo.handle(action, payload, key);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), action === 'scanReceipt' ? 90000 : 30000); // receipts: upload + Google OCR
     let res;
     try {
       res = await fetch(CFG.API_URL, {
@@ -240,7 +245,7 @@
     if (MEMO) return MEMO;
     const pend = S.outbox.map((o) => ({
       id: o.id, d: o.tx.date, a: o.tx.account, t: o.tx.type, c: o.tx.category, n: o.tx.description || '',
-      m: Number(o.tx.amount), to: o.tx.toAccount || '', pending: true, failed: o.status === 'failed', error: o.error || '',
+      m: Number(o.tx.amount), to: o.tx.toAccount || '', r: o.tx.receipt || '', pending: true, failed: o.status === 'failed', error: o.error || '',
     }));
     MEMO = pend.concat(S.data ? S.data.transactions : []).sort(cmpTx);
     return MEMO;
@@ -252,7 +257,7 @@
     const list = S.data.transactions;
     if (opts.shiftFrom) list.forEach((t) => { if (t.row >= opts.shiftFrom) t.row += opts.shiftBy; });
     const i = list.findIndex((t) => t.id === tx.id);
-    const clean = { id: tx.id, d: tx.d, a: tx.a, t: tx.t, c: tx.c, n: tx.n || '', m: Number(tx.m), to: tx.to || '', row: tx.row };
+    const clean = { id: tx.id, d: tx.d, a: tx.a, t: tx.t, c: tx.c, n: tx.n || '', m: Number(tx.m), to: tx.to || '', r: tx.r || '', row: tx.row };
     if (i >= 0) list[i] = clean; else list.push(clean);
     if (accounts) S.data.accounts = accounts;
     invalidate();
@@ -567,7 +572,7 @@
   function txRow(t) {
     const a = txAmt(t);
     return `<button class="tx ${t.pending ? 'is-pending' : ''} ${t.failed ? 'is-failed' : ''}" type="button" data-action="tx-open" data-id="${esc(t.id)}">
-      ${txIcon(t)}<span class="tx-main"><span class="tx-title">${esc(txTitle(t))}</span><span class="tx-meta">${txMeta(t)}</span></span>
+      ${txIcon(t)}<span class="tx-main"><span class="tx-title">${esc(txTitle(t))}${t.r ? icon('clip', 'ic-xs tx-clip') : ''}</span><span class="tx-meta">${txMeta(t)}</span></span>
       <span class="tx-amt ${a.cls}">${a.txt}</span></button>`;
   }
 
@@ -1294,6 +1299,7 @@
         ${t.t !== T_TR ? row('Category', t.c) : ''}
         ${t.t === T_TR ? row('From', t.a) + row('To', t.to) : row(t.t === T_IN ? 'Received in' : 'Paid from', t.a)}
         ${row('Date', fmtD(t.d, { dow: true, year: true }))}
+        ${t.r ? `<div><dt>Receipt</dt><dd><a class="dl-link" href="${esc(t.r)}" target="_blank" rel="noopener">${icon('receipt', 'ic-sm')}Open photo</a></dd></div>` : ''}
         ${t.pending ? row('Status', t.failed ? `Not saved — ${t.error}` : 'Waiting to sync') : row('Spreadsheet', `Transaksi · row ${t.row}`)}
       </dl>
       <div class="detail-actions">
@@ -1364,33 +1370,36 @@
       date: base ? base.d : today(),
       desc: base ? base.n : '',
       catTouched: !!base, accTouched: !!base,
+      receipt: null, receiptThumb: '', draft: null, look: {}, saved: false,
     };
     if (!F.account || !S.data.accounts.some((a) => a.name === F.account)) F.account = topAccounts(type)[0] || '';
     const el = openSheet(`<div class="form ${base ? 'pad-hidden' : ''}" id="form" data-type="${type}">
         <div class="form-head"><button class="icon-btn" type="button" data-action="sheet-close" aria-label="Close">${icon('x')}</button>
           <h2>${base ? 'Edit transaction' : 'New transaction'}</h2><span></span></div>
+        ${base ? '' : `<div class="capture" id="f-capture"><button class="cap-btn" type="button" data-action="cap-voice">${icon('mic')}Speak</button><button class="cap-btn" type="button" data-action="cap-receipt">${icon('receipt')}Scan receipt</button></div>`}
         <div class="seg" role="group" aria-label="Type">${[T_OUT, T_IN, T_TR].map((t) => `<button class="seg-btn" type="button" data-action="f-type" data-v="${t}" aria-pressed="${t === type}">${shape(t, 11)}${TYPE_LABEL[t]}</button>`).join('')}</div>
         <button class="amount" type="button" id="f-amount" data-action="f-pad-show" aria-label="Amount"><span class="amount-cur">Rp</span><span class="amount-val" id="f-amount-val">0</span></button>
         <p class="f-err" id="e-amount" role="alert"></p>
         <div class="form-body" id="f-body">
+          <div id="f-draft"></div>
           <section class="fsec" id="sec-cat"><h3>Category</h3><div class="chips rows2" id="f-cats"></div><p class="f-err" id="e-cat" role="alert"></p></section>
-          <section class="fsec"><h3 id="lbl-acc">Paid from</h3><div class="chips scroll" id="f-accs"></div><p class="f-err" id="e-acc" role="alert"></p></section>
+          <section class="fsec" id="sec-acc"><h3 id="lbl-acc">Paid from</h3><div class="chips scroll" id="f-accs"></div><p class="f-err" id="e-acc" role="alert"></p></section>
           <section class="fsec" id="sec-to"><h3>To account</h3><div class="chips scroll" id="f-tos"></div><p class="f-err" id="e-to" role="alert"></p></section>
-          <section class="fsec"><h3>Date</h3><div class="chips wrap" id="f-dates"></div><p class="f-err" id="e-date" role="alert"></p></section>
-          <section class="fsec"><h3>Note <span class="opt">· optional</span></h3>
+          <section class="fsec" id="sec-date"><h3>Date</h3><div class="chips wrap" id="f-dates"></div><p class="f-err" id="e-date" role="alert"></p></section>
+          <section class="fsec" id="sec-desc"><h3>Note <span class="opt">· optional</span></h3>
             <input class="input" id="f-desc" list="f-desc-list" maxlength="200" autocomplete="off" enterkeyhint="done" placeholder="What was it for?" value="${esc(F.desc)}">
             <datalist id="f-desc-list"></datalist></section>
         </div>
         <div class="keypad" id="f-pad">${KEYS.map((k) => `<button class="key ${k === 'back' || k === '000' ? 'key--fn' : ''}" type="button" data-action="f-key" data-k="${k}" ${k === 'back' ? 'aria-label="Delete digit (hold to clear)"' : ''}>${k === 'back' ? icon('backspace') : k}</button>`).join('')}</div>
         <div class="form-foot"><button class="btn btn-primary btn-block" type="button" id="f-save" data-action="f-save"></button></div>
-      </div>`, { layerCls: 'layer--form', onClose: () => { F = null; } });
+      </div>`, { layerCls: 'layer--form', onClose: () => { if (F && F.receipt && !F.saved) discardReceipt(F.receipt); if (F && F.receiptThumb) URL.revokeObjectURL(F.receiptThumb); stopListening(); F = null; } });
     mountForm(el);
   }
   function mountForm(el) {
     renderAmount(); renderTypeParts(); renderDates();
     const desc = $('#f-desc', el);
     desc.addEventListener('focus', () => $('#form').classList.add('pad-hidden'));
-    desc.addEventListener('input', () => onDescInput(desc.value));
+    desc.addEventListener('input', () => { onDescInput(desc.value); lookDone('description'); });
     desc.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); desc.blur(); } });
     const counts = new Map();
     allTx().forEach((t) => { if (t.n && t.t !== T_TR) counts.set(t.n, (counts.get(t.n) || 0) + 1); });
@@ -1472,7 +1481,7 @@
     s = s.replace(/^0+(?=\d)/, '');
     if (s.length > 13) { if (navigator.vibrate) navigator.vibrate(30); return; }
     F.amount = s; F.amountTouched = true;
-    renderAmount(); clearErr('amount');
+    renderAmount(); clearErr('amount'); lookDone('amount');
   }
   function clearErr(k) { const e = $(`#e-${k}`); if (e) e.textContent = ''; }
   function showErrors(errs) {
@@ -1505,10 +1514,12 @@
       account: F.account, toAccount: F.type === T_TR ? F.to : '',
       amount: formAmount(), description: (F.desc || '').trim(),
     };
+    if (F.mode === 'add' && F.receipt) payload.receipt = F.receipt.url;
     prefs.lastAcc[F.type] = F.account; if (F.type === T_TR) prefs.lastTo = F.to; savePrefs();
 
     if (F.mode === 'add') {
       const id = newId();
+      F.saved = true; // the receipt photo now belongs to this entry
       S.outbox.push({ id, tx: payload, status: 'pending', createdAt: Date.now() });
       await saveOutbox();
       closeSheet(); render();
@@ -1522,7 +1533,7 @@
     }
     if (F.pending) {
       const item = S.outbox.find((o) => o.id === F.id);
-      if (item) { item.tx = payload; item.status = 'pending'; item.error = ''; }
+      if (item) { item.tx = Object.assign(payload, item.tx.receipt ? { receipt: item.tx.receipt } : {}); item.status = 'pending'; item.error = ''; }
       await saveOutbox(); closeAllSheets(); render();
       toast('Changes kept on this phone', 'success');
       flushOutbox();
@@ -1538,6 +1549,245 @@
       closeAllSheets(); render(); toast('Changes saved to your spreadsheet', 'success');
       if (payload.date !== oldDate) scheduleSync(); // row moved in the sheet → refresh row numbers
     } catch (e) { handleWriteError(e); } finally { setBusy(btn, false); }
+  }
+
+
+  /* ======================================================= VOICE & RECEIPT */
+  // Speech or a receipt only FILLS the form. Nothing reaches the sheet until Save.
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let REC = null, SCAN = null;
+  const FIELD_LABEL = { amount: 'Amount', type: 'Type', account: 'Account', to: 'To account', category: 'Category', date: 'Date', description: 'Note' };
+  const LOOK_SEL = { amount: '#f-amount', category: '#sec-cat', account: '#sec-acc', to: '#sec-to', date: '#sec-date', description: '#sec-desc' };
+  const VOICE_ERR = {
+    'not-allowed': 'Microphone access is blocked. In Chrome open Settings → Site settings → Microphone and allow this site.',
+    'service-not-allowed': 'Voice input is turned off on this phone. Type it below instead.',
+    'no-speech': 'Didn’t hear anything. Tap the microphone and try again.',
+    'audio-capture': 'No microphone was found.',
+    'network': 'Voice needs an internet connection. Type it below instead.',
+    'language-not-supported': 'Indonesian voice input isn’t available on this phone. Type it below instead.',
+  };
+  function captureCtx() {
+    return { accounts: S.data.accounts, categories: S.data.categories, transactions: allTx(), today: today() };
+  }
+  function applyDraft(dr) {
+    if (!F || !dr) return;
+    const cats = S.data.categories;
+    F.type = dr.type;
+    if (dr.amount > 0) { F.amount = String(Math.round(dr.amount)); F.amountTouched = true; }
+    if (dr.type === T_TR) F.category = '';
+    else if (dr.category) { F.category = dr.category; F.catTouched = true; }
+    else if (!(dr.type === T_IN ? cats.income : cats.expense).includes(F.category)) F.category = '';
+    if (dr.account) { F.account = dr.account; F.accTouched = true; }
+    else if (!F.accTouched) F.account = prefs.lastAcc[dr.type] || topAccounts(dr.type)[0] || F.account;
+    if (dr.type === T_TR) F.to = dr.toAccount || (prefs.lastTo && prefs.lastTo !== F.account ? prefs.lastTo : '');
+    if (F.to === F.account) F.to = '';
+    if (dr.date) F.date = dr.date;
+    if (dr.description) { F.desc = dr.description; const d = $('#f-desc'); if (d) d.value = dr.description; }
+    F.draft = dr;
+    F.look = {};
+    dr.checks.forEach((c) => { if (c.status !== 'ok' && LOOK_SEL[c.field]) F.look[c.field] = c.status; });
+    ['amount', 'cat', 'acc', 'to', 'date'].forEach(clearErr);
+    $('#form').classList.toggle('pad-hidden', dr.amount > 0);
+    renderAmount(); renderTypeParts(); renderDates(); renderDraft();
+    const cap = $('#f-capture'); if (cap) cap.hidden = true;
+    const body = $('#f-body'); if (body) body.scrollTop = 0;
+    if (navigator.vibrate) navigator.vibrate(15);
+  }
+  function renderDraft() {
+    const box = $('#f-draft');
+    if (!box) return;
+    const dr = F && F.draft;
+    if (!dr) { box.innerHTML = ''; markLooks(); return; }
+    const isR = dr.source === 'receipt';
+    const lead = isR && F.receiptThumb
+      ? `<button class="draft-thumb" type="button" data-action="cap-photo" aria-label="View the receipt photo"><img src="${F.receiptThumb}" alt=""></button>`
+      : `<span class="draft-ic">${icon(isR ? 'receipt' : 'mic')}</span>`;
+    const items = dr.checks.filter((c) => c.field !== 'type').map((c) => {
+      const st = c.status === 'ok' || !LOOK_SEL[c.field] || F.look[c.field] ? c.status : 'done';
+      const note = c.field === 'date' && dr.date ? `${fmtD(dr.date, { dow: true })} · ${c.note}` : c.note;
+      return `<li class="dc dc--${st}" data-f="${c.field}">${icon(st === 'ok' || st === 'done' ? 'check' : st === 'check' ? 'alert' : 'info', 'ic-xs')}<b>${esc(FIELD_LABEL[c.field] || c.field)}</b><span>${esc(note)}</span></li>`;
+    }).join('');
+    const sub = isR ? 'Nothing is saved until you press Save. Check the marked fields against the photo.' : `“${dr.heard}”`;
+    box.innerHTML = `<div class="draft">
+        <div class="draft-head">${lead}<div class="draft-t"><b>${isR ? 'Filled from your receipt' : 'Filled from what you said'}</b><small>${esc(sub)}</small></div></div>
+        <ul class="draft-list">${items}</ul>
+        <div class="draft-actions"><button class="link-sm" type="button" data-action="${isR ? 'cap-receipt' : 'cap-voice'}">${icon(isR ? 'camera' : 'mic', 'ic-xs')}${isR ? 'Scan again' : 'Speak again'}</button><button class="link-sm" type="button" data-action="cap-clear">Clear form</button></div>
+      </div>`;
+    markLooks();
+  }
+  function markLooks() {
+    for (const [f, sel] of Object.entries(LOOK_SEL)) { const el = $(sel); if (el) el.classList.toggle('needs-look', !!(F && F.look && F.look[f])); }
+  }
+  /** The person has looked at / changed a field that the draft marked for checking. */
+  function lookDone(field) {
+    if (!F || !F.look || !F.look[field]) return;
+    delete F.look[field];
+    markLooks();
+    const li = $(`#f-draft .dc[data-f="${field}"]`);
+    if (li) { li.className = 'dc dc--done'; li.querySelector('svg').innerHTML = ICONS.check; }
+  }
+
+  /* ----- voice */
+  function openVoice(autoStart) {
+    if (!F) return;
+    const el = openSheet(`<div class="voice">
+        <h2 class="dlg-title">Say the transaction</h2>
+        <p class="voice-hint">For example “Beli kopi 25 ribu pakai GoPay”, “Gaji masuk ke Mandiri 25 juta”, or “Top up GoPay 200 ribu dari BCA kemarin”.</p>
+        ${SR ? `<button class="mic" type="button" id="v-mic" data-action="v-mic" aria-label="Start listening" aria-pressed="false">${icon('mic')}</button>
+          <p class="voice-status" id="v-status" role="status">Tap the microphone and speak</p>`
+        : '<p class="voice-status is-warn" id="v-status" role="status">Voice input isn’t available in this browser. Type it below, or use your keyboard’s microphone.</p>'}
+        <textarea class="input voice-text" id="v-text" rows="2" maxlength="300" placeholder="Or type it here" autocomplete="off"></textarea>
+        <div class="voice-preview" id="v-preview" aria-live="polite"></div>
+        <div class="dlg-actions"><button class="btn btn-ghost" type="button" data-action="sheet-close">Cancel</button>
+          <button class="btn btn-primary" type="button" data-action="v-fill" id="v-fill" disabled>Fill form</button></div>
+      </div>`, { dialog: true, layerCls: 'layer--voice', onClose: stopListening });
+    $('#v-text', el).addEventListener('input', (e) => voicePreview(e.target.value));
+    if (SR && autoStart) startListening();
+  }
+  function setVoiceStatus(msg, warn) { const s = $('#v-status'); if (s) { s.textContent = msg; s.classList.toggle('is-warn', !!warn); } }
+  function setMic(on) { const m = $('#v-mic'); if (m) { m.classList.toggle('is-on', on); m.setAttribute('aria-pressed', String(on)); m.setAttribute('aria-label', on ? 'Stop listening' : 'Start listening'); } }
+  function voicePreview(txt) {
+    const box = $('#v-preview'), btn = $('#v-fill');
+    if (btn) btn.disabled = !txt.trim();
+    if (!box) return;
+    if (!txt.trim()) { box.innerHTML = ''; return; }
+    const d = window.PFCapture.parseVoice(txt, captureCtx());
+    const bits = [
+      d.amount > 0 ? `<b>${esc(rp(d.amount))}</b>` : '<span class="vp-miss">no amount yet</span>',
+      esc(TYPE_LABEL[d.type] || d.type),
+      d.type === T_TR ? esc(`${d.account || '?'} → ${d.toAccount || '?'}`) : d.account ? esc(d.account) : '',
+      d.category ? esc(d.category) : '',
+      d.date !== today() ? esc(fmtD(d.date, { dow: true })) : '',
+    ].filter(Boolean);
+    box.innerHTML = bits.map((b) => `<span class="vp">${b}</span>`).join('');
+  }
+  function startListening() {
+    if (!SR) return;
+    if (!DEMO && !navigator.onLine) { setVoiceStatus(VOICE_ERR.network, true); return; }
+    stopListening();
+    const rec = new SR();
+    rec.lang = 'id-ID'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    let failed = false;
+    rec.onstart = () => { setMic(true); setVoiceStatus('Listening… speak now'); };
+    rec.onresult = (e) => {
+      let txt = '';
+      for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+      const ta = $('#v-text');
+      if (ta) { ta.value = txt.trim(); voicePreview(ta.value); }
+    };
+    rec.onerror = (e) => { if (e.error === 'aborted') return; failed = true; setVoiceStatus(VOICE_ERR[e.error] || 'Voice input stopped. Try again or type it below.', true); };
+    rec.onend = () => {
+      if (rec.cancelled) return;
+      if (REC === rec) REC = null;
+      setMic(false);
+      const ta = $('#v-text');
+      const txt = ta ? ta.value.trim() : '';
+      if (failed) return;
+      if (!txt) { setVoiceStatus('Didn’t catch that. Tap the microphone and try again.', true); return; }
+      const dr = window.PFCapture.parseVoice(txt, captureCtx());
+      if (dr.amount > 0) { closeSheet(); applyDraft(dr); return; }
+      setVoiceStatus('No amount heard. Say it again, or add it to the text and tap Fill form.', true);
+    };
+    REC = rec;
+    try { rec.start(); } catch (e) { REC = null; setVoiceStatus('Couldn’t start the microphone. Tap it to try again.', true); }
+  }
+  function stopListening() { if (REC) { const r = REC; REC = null; r.cancelled = true; try { r.abort(); } catch (e) { /* already stopped */ } } }
+
+  /* ----- receipt */
+  function openReceiptPick() {
+    if (!F) return;
+    if (!DEMO && !navigator.onLine) { toast('Reading a receipt needs a connection.', 'error'); return; }
+    openSheet(`<h2 class="dlg-title">Scan a receipt</h2>
+      <div class="dlg-body">The photo is saved in your Google Drive (folder “MonMa – Struk”) and read by Google’s text recognition. You check the details before anything is saved.</div>
+      <div class="pick-row"><button class="pick-btn" type="button" data-action="cap-take">${icon('camera')}<span>Take a photo</span></button>
+        <button class="pick-btn" type="button" data-action="cap-pick">${icon('image')}<span>Choose a photo</span></button></div>
+      <div class="dlg-actions dlg-actions--one"><button class="btn btn-ghost" type="button" data-action="sheet-close">Cancel</button></div>`, { dialog: true });
+  }
+  function pickImage(useCamera) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    if (useCamera) inp.setAttribute('capture', 'environment');
+    inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; if (f) onReceiptFile(f); });
+    inp.click();
+  }
+  /** Phone photos are 3–12 MB; OCR reads a ~1500 px JPEG just as well and it uploads in seconds. */
+  async function shrinkImage(file) {
+    let src;
+    try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) {
+      src = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+    }
+    const w0 = src.width, h0 = src.height;
+    const k = Math.min(1, 2200 / Math.max(w0, h0), 1500 / Math.min(w0, h0));
+    const w = Math.round(w0 * k), h = Math.round(h0 * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(src, 0, 0, w, h);
+    if (src.close) src.close();
+    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.84));
+    if (!blob) throw new Error('encode');
+    const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+    return { b64, mime: 'image/jpeg', url: URL.createObjectURL(blob), size: blob.size };
+  }
+  function setReceipt(rc, thumb) {
+    if (!F) return;
+    if (F.receipt && F.receipt.id !== rc.id) discardReceipt(F.receipt);
+    if (F.receiptThumb && F.receiptThumb !== thumb) URL.revokeObjectURL(F.receiptThumb);
+    F.receipt = rc; F.receiptThumb = thumb;
+  }
+  /** A photo you didn't keep goes to the Drive trash (best effort). */
+  function discardReceipt(rc) { if (rc && rc.id) api('discardReceipt', { id: rc.id }).catch(() => { /* stays in the folder; harmless */ }); }
+  async function onReceiptFile(file) {
+    if (!F) return;
+    if (!/^image\//.test(file.type || 'image/')) { toast('Choose a photo (JPG or PNG).', 'error'); return; }
+    const token = {};
+    SCAN = token;
+    const el = openSheet(`<div class="scan"><div class="scan-img"><img id="scan-img" alt="Your receipt"></div>
+        <p class="scan-t"><span class="spin" aria-hidden="true"></span>Reading your receipt…</p><p class="scan-s">Usually 5–15 seconds.</p>
+        <div class="dlg-actions dlg-actions--one"><button class="btn btn-ghost" type="button" data-action="sheet-close">Cancel</button></div></div>`,
+    { dialog: true, onClose: () => { if (SCAN === token) SCAN = null; } });
+    let img;
+    try { img = await shrinkImage(file); } catch (e) {
+      if (SCAN === token) { SCAN = null; closeSheet(); }
+      toast('This photo couldn’t be opened. Try another one.', 'error'); return;
+    }
+    const im = $('#scan-img', el); if (im) im.src = img.url;
+    try {
+      const res = await api('scanReceipt', { image: img.b64, mime: img.mime });
+      if (SCAN !== token || !F) { discardReceipt(res.receipt); URL.revokeObjectURL(img.url); return; } // cancelled
+      SCAN = null; closeSheet();
+      setReceipt(res.receipt, img.url);
+      applyDraft(window.PFCapture.parseReceipt(res.text, captureCtx()));
+    } catch (e) {
+      const mine = SCAN === token && F;
+      const rc = e.data && e.data.receipt;
+      if (!mine) { if (rc) discardReceipt(rc); URL.revokeObjectURL(img.url); return; }
+      SCAN = null; closeSheet();
+      if (e.code === 'OCR' && rc) {
+        setReceipt(rc, img.url);
+        F.draft = { source: 'receipt', checks: [{ field: 'amount', status: 'missing', note: 'The text couldn’t be read. The photo is attached — fill in the details.' }] };
+        F.look = { amount: 'missing' };
+        $('#form').classList.remove('pad-hidden');
+        renderDraft(); const cap = $('#f-capture'); if (cap) cap.hidden = true;
+        return;
+      }
+      URL.revokeObjectURL(img.url);
+      if (e.code === 'SETUP') {
+        await confirmDialog({ title: 'Turn on receipts first', body: 'In the Apps Script editor: <b>Services (+)</b> → <b>Drive API</b> → Add. Run <b>checkReceiptSetup</b> once and allow access. Then <b>Deploy → Manage deployments → Edit → Version: New version → Deploy</b>.', ok: 'OK', cancel: 'Close' });
+        return;
+      }
+      if (e.code === 'BAD_REQUEST' && /unknown action/i.test(e.message || '')) {
+        await confirmDialog({ title: 'Update Code.gs first', body: 'Scanning receipts needs Code.gs version 1.2.0 in Apps Script, plus the Drive API service. Paste it, then Deploy → Manage deployments → Edit → Version: New version → Deploy. The Web App URL stays the same.', ok: 'OK', cancel: 'Close' });
+        return;
+      }
+      if (e.code === 'NETWORK') { toast('No connection, or the server took too long. Try again.', 'error'); return; }
+      toast(e.message || 'Couldn’t read the receipt', 'error');
+    }
+  }
+  function openReceiptPhoto() {
+    if (!F || !F.receiptThumb) return;
+    openSheet(`<div class="photo-view"><div class="photo-top"><h2 class="dlg-title">Receipt</h2><button class="icon-btn" type="button" data-action="sheet-close" aria-label="Close">${icon('x')}</button></div>
+      <img src="${F.receiptThumb}" alt="Receipt photo">
+      ${F.receipt && F.receipt.url ? `<a class="link-sm" href="${esc(F.receipt.url)}" target="_blank" rel="noopener">${icon('receipt', 'ic-xs')}Open in Google Drive</a>` : ''}</div>`);
   }
 
   /* ============================================================= SETTINGS */
@@ -1704,7 +1954,10 @@
     PIN.value = '';
     await loadCache(); await loadOutbox();
     render();
-    if (S.startAdd) { S.startAdd = false; openForm(); }
+    if (S.startAdd) {
+      const how = S.startAdd; S.startAdd = false; openForm();
+      if (how === 'voice') openVoice(true); else if (how === 'receipt') openReceiptPick();
+    }
     sync({ silent: true });
     return undefined;
   }
@@ -1826,13 +2079,27 @@
       ['cat', 'acc', 'to'].forEach(clearErr);
       renderTypeParts();
     },
-    'f-cat': (el) => { F.category = el.dataset.v; F.catTouched = true; renderCats(); clearErr('cat'); },
-    'f-acc': (el) => { F.account = el.dataset.v; F.accTouched = true; if (F.to === F.account) F.to = ''; renderAccs(); renderTos(); clearErr('acc'); },
-    'f-to': (el) => { F.to = el.dataset.v; renderTos(); clearErr('to'); },
-    'f-date': (el) => { F.date = el.dataset.v; renderDates(); clearErr('date'); },
+    'f-cat': (el) => { F.category = el.dataset.v; F.catTouched = true; renderCats(); clearErr('cat'); lookDone('category'); },
+    'f-acc': (el) => { F.account = el.dataset.v; F.accTouched = true; if (F.to === F.account) F.to = ''; renderAccs(); renderTos(); clearErr('acc'); lookDone('account'); },
+    'f-to': (el) => { F.to = el.dataset.v; renderTos(); clearErr('to'); lookDone('to'); },
+    'f-date': (el) => { F.date = el.dataset.v; renderDates(); clearErr('date'); lookDone('date'); },
     'f-key': (el) => pressKey(el.dataset.k),
     'f-pad-show': () => { const d = $('#f-desc'); if (d) d.blur(); $('#form').classList.remove('pad-hidden'); },
     'f-save': (el) => submitForm(el),
+    // voice & receipt
+    'cap-voice': () => openVoice(true),
+    'cap-receipt': () => openReceiptPick(),
+    'cap-take': () => { closeSheet(); pickImage(true); },
+    'cap-pick': () => { closeSheet(); pickImage(false); },
+    'cap-photo': () => openReceiptPhoto(),
+    'cap-clear': () => { closeSheet(); openForm(); },
+    'v-mic': () => { if (REC) { try { REC.stop(); } catch (e) { stopListening(); } } else startListening(); },
+    'v-fill': () => {
+      const txt = ($('#v-text') || {}).value || '';
+      if (!txt.trim()) return;
+      stopListening(); closeSheet();
+      applyDraft(window.PFCapture.parseVoice(txt, captureCtx()));
+    },
     // settings
     'set-sync': () => { closeSheet(); sync(); },
     'set-lock': () => lock(),
@@ -1877,10 +2144,10 @@
     if (!el) return;
     const v = el.value;
     switch (el.dataset.change) {
-      case 'f-cat-more': if (v) { F.category = v; F.catTouched = true; renderCats(); clearErr('cat'); } break;
-      case 'f-acc-more': if (v) { F.account = v; F.accTouched = true; if (F.to === v) F.to = ''; renderAccs(); renderTos(); clearErr('acc'); } break;
-      case 'f-to-more': if (v) { F.to = v; renderTos(); clearErr('to'); } break;
-      case 'f-date-pick': if (v) { F.date = v; renderDates(); clearErr('date'); } break;
+      case 'f-cat-more': if (v) { F.category = v; F.catTouched = true; renderCats(); clearErr('cat'); lookDone('category'); } break;
+      case 'f-acc-more': if (v) { F.account = v; F.accTouched = true; if (F.to === v) F.to = ''; renderAccs(); renderTos(); clearErr('acc'); lookDone('account'); } break;
+      case 'f-to-more': if (v) { F.to = v; renderTos(); clearErr('to'); lookDone('to'); } break;
+      case 'f-date-pick': if (v) { F.date = v; renderDates(); clearErr('date'); lookDone('date'); } break;
       case 'set-cycle': prefs.cycleStart = Number(v); savePrefs(); $('#cyc-note').textContent = cycleNote(); render(); break;
       case 'set-name': prefs.name = v.trim().slice(0, 24); savePrefs(); render(); break;
       case 'set-autolock': prefs.autoLock = Number(v); savePrefs(); break;
@@ -1966,7 +2233,8 @@
     if (!CFG.API_URL || /PASTE_YOUR/i.test(CFG.API_URL) || (DEMO && !window.PFDemo)) { S.gate = 'config'; renderGate(); return; }
 
     const params = new URLSearchParams(location.search);
-    if (params.get('add') === '1') { S.startAdd = true; try { history.replaceState({ pf: 0 }, '', location.pathname); } catch (e) { /* ignore */ } }
+    const addMode = params.get('add');
+    if (addMode === '1' || addMode === 'voice' || addMode === 'receipt') { S.startAdd = addMode; try { history.replaceState({ pf: 0 }, '', location.pathname); } catch (e) { /* ignore */ } }
 
     if (!store.get(LS.vault)) { S.gate = 'key'; renderGate(); return; }
     S.gate = 'pin'; PIN.mode = 'unlock'; renderGate();

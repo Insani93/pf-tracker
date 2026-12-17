@@ -604,3 +604,86 @@ input[type="date"].input { min-width: 0; display: block; padding-right: 8px; fon
 .dlg-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .dlg-row span:last-child { white-space: nowrap; }
 .topbar > .icon-btn:first-child { margin-right: 2px; }
+
+/* ---------- voice & receipt capture (v1.4) ---------- */
+.capture { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 16px 12px; }
+.capture[hidden] { display: none; }
+.cap-btn {
+  height: 40px; border-radius: var(--r-pill); display: flex; align-items: center; justify-content: center; gap: 8px;
+  font-size: 14px; font-weight: 720; color: var(--ink); touch-action: manipulation;
+  background: linear-gradient(160deg, #FFFFFF, #F3F0EB); border: 1px solid var(--edge); box-shadow: var(--sh-raised-sm);
+}
+.cap-btn .ic { width: 18px; height: 18px; color: var(--sage); }
+.cap-btn:active { background: var(--well); box-shadow: var(--sh-press); }
+
+/* the review card the form shows after speech / a receipt */
+.draft { margin-top: 12px; padding: 12px 12px 8px; border-radius: 18px; background: var(--card); border: 1px solid var(--edge); box-shadow: var(--sh-card); }
+.draft-head { display: flex; gap: 12px; align-items: center; }
+.draft-ic { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; flex: none; color: var(--sage); background: var(--s50); box-shadow: var(--sh-well); }
+.draft-thumb { width: 44px; height: 56px; flex: none; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); box-shadow: var(--sh-raised-sm); padding: 0; background: #fff; }
+.draft-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.draft-t { min-width: 0; display: flex; flex-direction: column; }
+.draft-t b { font-size: 14.5px; font-weight: 760; }
+.draft-t small { font-size: 12.5px; color: var(--ink-2); line-height: 1.4; overflow-wrap: anywhere; }
+.draft-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.dc { display: grid; grid-template-columns: 18px 84px 1fr; align-items: start; gap: 6px; font-size: 13px; padding: 5px 2px; border-radius: 8px; }
+.dc .ic { margin-top: 2px; }
+.dc b { font-weight: 700; color: var(--ink); }
+.dc span { color: var(--ink-2); line-height: 1.4; }
+.dc--ok .ic, .dc--done .ic { color: var(--sage); }
+.dc--done span { color: var(--ink-3); }
+.dc--check { background: var(--terra-tint); }
+.dc--check .ic, .dc--check b { color: var(--terra-ink); }
+.dc--missing .ic { color: var(--ink-3); }
+.draft-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; border-top: 1px solid var(--line); padding-top: 4px; }
+.link-sm { display: inline-flex; align-items: center; gap: 6px; padding: 8px 4px; font-size: 13px; font-weight: 720; color: var(--sage); text-decoration: none; }
+.link-sm:active { opacity: .7; }
+
+/* fields the draft asks you to check */
+.fsec.needs-look h3::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--terra); margin-right: 7px; vertical-align: 1px; }
+.amount.needs-look { box-shadow: inset 4px 4px 10px rgba(98,80,52,.18), inset -4px -4px 10px rgba(255,255,255,.95), 0 0 0 2px rgba(217,119,87,.55); }
+
+/* voice sheet */
+.voice { display: flex; flex-direction: column; }
+.voice-hint { font-size: 13px; color: var(--ink-2); line-height: 1.45; }
+.mic {
+  width: 84px; height: 84px; border-radius: 50%; margin: 18px auto 8px; display: grid; place-items: center; color: #fff; position: relative; touch-action: manipulation;
+  background: var(--g-sage); box-shadow: var(--sh-sage-btn);
+}
+.mic .ic { width: 34px; height: 34px; stroke-width: 1.8; }
+.mic:active { transform: translateY(1px); }
+.mic.is-on::before, .mic.is-on::after { content: ''; position: absolute; inset: -8px; border-radius: 50%; border: 2px solid rgba(45,106,79,.35); animation: ring 1.6s ease-out infinite; }
+.mic.is-on::after { animation-delay: .8s; }
+.voice-status { text-align: center; font-size: 13.5px; font-weight: 650; color: var(--ink-2); min-height: 20px; margin-bottom: 10px; }
+.voice-status.is-warn { color: var(--terra-ink); }
+.voice-text { height: auto; min-height: 64px; padding-top: 10px; padding-bottom: 10px; resize: none; font-size: 15px; line-height: 1.4; }
+.voice-preview { display: flex; flex-wrap: wrap; gap: 6px; min-height: 8px; margin-top: 10px; }
+.vp { font-size: 12.5px; font-weight: 650; padding: 4px 10px; border-radius: var(--r-pill); background: var(--s50); color: var(--s700); }
+.vp b { font-weight: 800; }
+.vp-miss { color: var(--terra-ink); }
+@keyframes ring { from { transform: scale(.9); opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+
+/* receipt chooser + reading */
+.pick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+.pick-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 8px; border-radius: 18px; font-size: 13.5px; font-weight: 720; color: var(--ink);
+  background: linear-gradient(160deg, #FFFFFF, #F3F0EB); border: 1px solid var(--edge); box-shadow: var(--sh-raised);
+}
+.pick-btn .ic { width: 28px; height: 28px; color: var(--sage); }
+.pick-btn:active { background: var(--well); box-shadow: var(--sh-press); }
+.dlg-actions--one { grid-template-columns: 1fr; }
+.scan { text-align: center; }
+.scan-img { height: 180px; border-radius: 16px; overflow: hidden; background: var(--well); box-shadow: var(--sh-well); display: grid; place-items: center; }
+.scan-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.scan-img img:not([src]) { display: none; }
+.scan-t { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; font-weight: 720; }
+.scan-s { font-size: 12.5px; color: var(--ink-3); }
+.spin { width: 16px; height: 16px; border: 2px solid var(--sage); border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; display: inline-block; }
+.photo-view { display: flex; flex-direction: column; gap: 10px; }
+.photo-top { display: flex; align-items: center; justify-content: space-between; }
+.photo-view img { width: 100%; border-radius: 14px; border: 1px solid var(--line); }
+.photo-view .link-sm { align-self: center; }
+
+/* receipt marks in lists and details */
+.tx-clip { color: var(--ink-3); margin-left: 5px; vertical-align: -2px; }
+.dl-link { display: inline-flex; align-items: center; gap: 6px; color: var(--sage); font-weight: 720; text-decoration: none; }
