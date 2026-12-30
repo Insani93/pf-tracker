@@ -1,5 +1,5 @@
 /* =====================================================================
- *  MonMa — styles.css  (v1.5.0)
+ *  MonMa — styles.css  (v1.5.1)
  *  Navy to azure, light and dark. Order: tokens, base, controls, shell,
  *  page parts, pages, sheets, form, gate, notifications, motion, sizes.
  *  Every colour is a token. Change a token here, not a value below it.
@@ -124,6 +124,13 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: i
 .link .ic, .hero-link .ic, .card-foot .ic { transition: transform var(--fast) var(--ease); }
 .link--inline { min-height: 0; }
 .tip-btn { width: 32px; height: 32px; margin: -4px -4px -4px 2px; display: inline-grid; place-items: center; color: var(--ink-3); border-radius: 50%; vertical-align: middle; transition: background-color var(--fast), color var(--fast); }
+/* show or hide balances: a 32px button with a 44px touch area */
+.eye-btn { position: relative; margin: -4px 0; } .eye-btn::before { content: ''; position: absolute; inset: -6px; }
+.hero-label, .head-eye { display: flex; align-items: center; gap: var(--s1); min-width: 0; }
+.hero .eye-btn { color: #D6E6FD; } .hero .eye-btn:active { background: rgba(214,230,253,.18); } .hero .eye-btn:focus-visible { outline-color: #fff; }
+.bal { white-space: nowrap; }
+.mask { display: inline-block; width: 1.84em; height: .32em; vertical-align: .17em; margin-left: .08em; opacity: .8; background: radial-gradient(circle closest-side, currentColor 92%, transparent) 0 50% / .46em 100% repeat-x; }
+.mask--l { width: 2.76em; height: .26em; vertical-align: .05em; }
 .more-btn { display: block; width: 100%; min-height: 48px; font-size: 14px; font-weight: 650; color: var(--link); text-align: center; border-radius: var(--r-m); transition: background-color var(--fast); }
 .more-btn:active { background: var(--well); }
 
@@ -171,6 +178,7 @@ select.input, .select {
   .btn-primary:active { transform: scale(.98); }
   .btn-ghost:hover, .icon-btn:hover, .tip-btn:hover, .chip:hover { background: var(--well); color: var(--ink); } .more-btn:hover { background: var(--well); }
   .btn-soft:not([disabled]):hover, .btn-ghost-danger:hover { filter: brightness(.97) saturate(1.15); }
+  .hero .eye-btn:hover { background: rgba(214,230,253,.18); color: #fff; }
   .link:hover .ic, .hero-link:hover .ic, .card-foot:hover .ic { transform: translateX(3px); }
   .seg-btn:hover { color: var(--ink); }
   [data-tip]::after {
@@ -555,6 +563,9 @@ button.set-row { transition: background-color var(--fast); } button.set-row:acti
 .theme-swap::view-transition-new(root) { animation: reveal 460ms cubic-bezier(.4, 0, .2, 1) both; }
 @keyframes reveal { from { clip-path: circle(0 at var(--tx) var(--ty)); } to { clip-path: circle(var(--tr) at var(--tx) var(--ty)); } }
 @keyframes enter { from { opacity: 0; transform: translate3d(var(--dx, 0), 12px, 0); } }
+.bal-swap .bal { animation: unblur 320ms var(--ease) both; } .bal-swap .eye-slash { stroke-dasharray: 23; animation: slash 280ms var(--ease) both; }
+@keyframes unblur { from { filter: blur(8px); opacity: .25; } }
+@keyframes slash { from { stroke-dashoffset: 23; } to { stroke-dashoffset: 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes fade { from { opacity: 0; } }
 @keyframes wipe { from { clip-path: inset(-10px 100% -10px 0); } to { clip-path: inset(-10px -10px -10px 0); } }

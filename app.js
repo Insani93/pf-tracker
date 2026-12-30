@@ -1,12 +1,12 @@
 /* =====================================================================
- *  MonMa (formerly PF Tracker) — app.js  (v1.5.0)
+ *  MonMa (formerly PF Tracker) — app.js  (v1.5.1)
  *  Mobile-first PWA that reads/writes the "Transaksi" sheet through
  *  the Apps Script API. No build step, no framework.
  * ===================================================================== */
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.5.1';
   const CFG = Object.assign(
     { API_URL: '', DISPLAY_NAME: '', DEFAULT_CYCLE_START_DAY: 25, AUTO_LOCK_MINUTES: 5 },
     window.PF_CONFIG || {}
@@ -39,6 +39,8 @@
     back: '<path d="m14.5 5.5-6.5 6.5 6.5 6.5"/>',
     wallet: '<path d="M4 7v11a2 2 0 0 0 2 2h13.5v-4.5"/><path d="M19.5 11.5V8H6a2 2 0 0 1 0-4h11.5v4"/><path d="M15.5 14h5v-3h-5a1.5 1.5 0 0 0 0 3z"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    eye: '<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    eyeOff: '<path d="M9.6 6.2A9 9 0 0 1 12 5.8c6 0 9.5 6.2 9.5 6.2a17 17 0 0 1-2.7 3.4M6.3 7.8A16 16 0 0 0 2.5 12S6 18.2 12 18.2a9 9 0 0 0 4.3-1.1"/><path d="M10 10.1a2.8 2.8 0 0 0 3.9 3.9"/><path class="eye-slash" d="m4 4 16 16"/>',
     sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     refresh: '<path d="M20 11.5A8 8 0 1 0 17.7 17"/><path d="M20.5 5v6h-6"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
@@ -160,7 +162,7 @@
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } },
   };
   const prefs = Object.assign(
-    { cycleStart: Number(CFG.DEFAULT_CYCLE_START_DAY) || 25, autoLock: Number(CFG.AUTO_LOCK_MINUTES) || 5, name: CFG.DISPLAY_NAME || '', lastAcc: {}, lastTo: '', paretoBy: 'account', theme: 'auto' },
+    { cycleStart: Number(CFG.DEFAULT_CYCLE_START_DAY) || 25, autoLock: Number(CFG.AUTO_LOCK_MINUTES) || 5, name: CFG.DISPLAY_NAME || '', lastAcc: {}, lastTo: '', paretoBy: 'account', theme: 'auto', hideBal: false },
     JSON.parse(store.get(LS.prefs) || '{}')
   );
   prefs.cycleStart = Math.min(28, Math.max(1, Number(prefs.cycleStart) || 1));
@@ -661,7 +663,7 @@
     el.classList.add('is-scrubbing');
     const cur = $('.sp-cur', el), tip = $('.sp-tip', el);
     cur.style.left = `${p.x}%`; cur.style.setProperty('--y', `${p.y}%`);
-    tip.textContent = `${fmtD(p.d)}  ${rpShort(p.v)}`;
+    tip.textContent = `${fmtD(p.d)}  ${hidden() ? 'Rp ••••' : rpShort(p.v)}`;
     tip.style.left = `${Math.min(84, Math.max(16, p.x))}%`;
   }
 
@@ -706,7 +708,7 @@
     return ['action', 'nav', 'v', 'cat', 'id', 'name'].filter((k) => a.dataset[k]).map((k) => `[data-${k}="${CSS.escape(a.dataset[k])}"]`).join('');
   }
   let enterTimer = null;
-  function render({ enter = false, dir = 0 } = {}) {
+  function render({ enter = false, dir = 0, still = false } = {}) {
     if (!S.unlocked || S.gate) return;
     if (!$('.shell')) enter = true;
     ensureShell();
@@ -723,7 +725,7 @@
       enterTimer = setTimeout(() => v.classList.remove('is-entering'), 900);
     }
     applyTheme(); markNav();
-    if (AFTER[S.view]) AFTER[S.view]();
+    if (AFTER[S.view]) AFTER[S.view](still);
     settle();
     onScroll();
     if (key) { const f = $(key, v); if (f) f.focus({ preventScroll: true }); }
@@ -772,6 +774,22 @@
   const figure = (key, value, { sign = '', cls = '' } = {}) => `<div class="figure ${cls}">${sign ? `<span class="sign">${sign}</span>` : ''}<span class="cur">Rp</span>${countEl(key, value)}</div>`;
   const facts = (list) => `<dl class="facts">${list.map(([k, v, cls = '']) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${v}</dd></div>`).join('')}</dl>`;
   const signed = (v) => `${v > 0 ? '+' : ''}${rpShort(v)}`;
+
+  /* ----- balances can be hidden with the eye button. Everything that comes from an account balance goes
+     through these helpers. The mask is always the same width, so it says nothing about size or sign. */
+  const hidden = () => !!prefs.hideBal;
+  const MASK = 'Rp <bdi class="mask" role="img" aria-label="hidden"></bdi>';
+  const bal = (v, fmt = rpShort) => `<bdi class="bal">${hidden() ? MASK : fmt(v)}</bdi>`;
+  const balFull = (v) => bal(v, rp);
+  const balFigure = (key, v, opts) => (hidden() ? `<div class="figure bal"><span class="cur">Rp</span><bdi class="mask mask--l" role="img" aria-label="hidden"></bdi></div>` : figure(key, v, Object.assign({}, opts, { cls: `bal ${(opts && opts.cls) || ''}` })));
+  const eyeBtn = () => `<button class="tip-btn eye-btn" type="button" data-action="bal" aria-pressed="${hidden()}" aria-label="Hide balances" data-tip="${hidden() ? 'Show balances' : 'Hide balances'}">${icon(hidden() ? 'eyeOff' : 'eye', 'ic-sm')}</button>`;
+  let balTimer = null;
+  function toggleBalances() {
+    const root = document.documentElement;
+    prefs.hideBal = !hidden(); savePrefs();
+    root.classList.add('bal-swap'); render({ still: true });
+    clearTimeout(balTimer); balTimer = setTimeout(() => root.classList.remove('bal-swap'), 420);
+  }
   function emptyState(title, text, action, ic = 'receipt') {
     return `<div class="empty"><span class="empty-ic">${icon(ic)}</span><h3>${esc(title)}</h3><p>${esc(text)}</p>${action || ''}</div>`;
   }
@@ -856,14 +874,14 @@
     let trend = '';
     if (past) {
       const d = past[past.length - 1].v - past[0].v, last = past.length - 1;
-      trend = `<p class="hero-delta">${Math.abs(d) < 1 ? 'No change in the last 30 days' : `${icon(d > 0 ? 'arrowUpRight' : 'arrowDownRight', 'ic-xs')}<b>${d > 0 ? '+' : ''}${rpShort(d)}</b> in the last 30 days`}</p>
-        ${spark('hero', [{ pts: past.map((p, i) => ({ i, v: p.v, d: p.d })), area: true }], { h: 72, mark: [{ i: last, v: past[last].v }], label: `Liquid assets over the last 30 days, from ${rpShort(past[0].v)} to ${rpShort(past[last].v)}` })}`;
+      trend = `<p class="hero-delta">${hidden() ? 'Balances are hidden' : Math.abs(d) < 1 ? 'No change in the last 30 days' : `${icon(d > 0 ? 'arrowUpRight' : 'arrowDownRight', 'ic-xs')}<b class="bal">${d > 0 ? '+' : ''}${rpShort(d)}</b> in the last 30 days`}</p>
+        ${spark('hero', [{ pts: past.map((p, i) => ({ i, v: p.v, d: p.d })), area: true }], { h: 72, mark: [{ i: last, v: past[last].v }], label: hidden() ? 'Liquid assets over the last 30 days, amounts hidden' : `Liquid assets over the last 30 days, from ${rpShort(past[0].v)} to ${rpShort(past[last].v)}` })}`;
     }
     return `<section class="hero" aria-label="Liquid assets">
-      <div class="hero-top"><h2>Liquid assets</h2><button class="hero-link" type="button" data-nav="accounts">${plural(S.data.accounts.length, 'account', 'accounts')}${icon('chevron', 'ic-xs')}</button></div>
-      <div class="hero-value">${as.liquid < 0 ? '−' : ''}<span class="cur">Rp</span>${countEl('liquid', as.liquid)}</div>
+      <div class="hero-top"><div class="hero-label"><h2>Liquid assets</h2>${eyeBtn()}</div><button class="hero-link" type="button" data-nav="accounts">${plural(S.data.accounts.length, 'account', 'accounts')}${icon('chevron', 'ic-xs')}</button></div>
+      <div class="hero-value bal">${hidden() ? '' : as.liquid < 0 ? '−' : ''}<span class="cur">Rp</span>${hidden() ? '<bdi class="mask mask--l" role="img" aria-label="hidden"></bdi>' : countEl('liquid', as.liquid)}</div>
       ${trend}
-      <dl class="hero-facts"><div><dt>Non-liquid</dt><dd>${rpShort(as.nonLiquid)}</dd></div><div><dt>Total assets</dt><dd>${rpShort(as.total)}</dd></div><div><dt>Owed</dt><dd>${rpShort(as.liab)}</dd></div></dl>
+      <dl class="hero-facts"><div><dt>Non-liquid</dt><dd>${bal(as.nonLiquid)}</dd></div><div><dt>Total assets</dt><dd>${bal(as.total)}</dd></div><div><dt>Owed</dt><dd>${bal(as.liab)}</dd></div></dl>
     </section>`;
   }
 
@@ -875,8 +893,8 @@
     if (!as.rows.length) return '';
     const top = as.rows.slice(0, 3), rest = as.rows.slice(3), restV = sum(rest, (r) => r.value);
     const segs = top.map((r, i) => `<i class="m${i + 1}" style="flex-grow:${r.share.toFixed(4)}"></i>`).join('') + (restV ? `<i class="m0" style="flex-grow:${(1 - top[top.length - 1].cum).toFixed(4)}"></i>` : '');
-    const rows = top.map((r, i) => `<button class="mix-row" type="button" data-action="acc-open" data-name="${esc(r.key)}"><i class="m${i + 1}"></i><span>${esc(r.key)}</span><b>${rpShort(r.value)}</b><small>${pct(r.share, r.share < 0.1 ? 1 : 0)}</small></button>`).join('');
-    const other = restV ? `<button class="mix-row mix-row--rest" type="button" data-nav="accounts"><i class="m0"></i><span>${plural(rest.length, 'other account', 'other accounts')}</span><b>${rpShort(restV)}</b><small>${pct(restV / as.liquid, 0)}</small></button>` : '';
+    const rows = top.map((r, i) => `<button class="mix-row" type="button" data-action="acc-open" data-name="${esc(r.key)}"><i class="m${i + 1}"></i><span>${esc(r.key)}</span><b>${bal(r.value)}</b><small>${pct(r.share, r.share < 0.1 ? 1 : 0)}</small></button>`).join('');
+    const other = restV ? `<button class="mix-row mix-row--rest" type="button" data-nav="accounts"><i class="m0"></i><span>${plural(rest.length, 'other account', 'other accounts')}</span><b>${bal(restV)}</b><small>${pct(restV / as.liquid, 0)}</small></button>` : '';
     return `<section class="sec sec-mix">${secHead('Where it sits', navLink('accounts', 'All accounts'))}
       <div class="mix" aria-hidden="true" data-draw="mix">${segs}</div><div class="mix-rows">${rows}${other}</div></section>`;
   }
@@ -941,9 +959,9 @@
   /* ----- next 30 days, in one line and one curve */
   function lowText(P) {
     if (!P.lowest) return '';
-    if (P.lowest.v < 0) return `<p class="note is-warn">${icon('alert', 'ic-sm')}<span>Your liquid balance may drop below zero around <b>${esc(fmtD(P.lowest.d))}</b>, to about <b>${rpShort(P.lowest.v)}</b>.</span></p>`;
+    if (P.lowest.v < 0) return `<p class="note is-warn">${icon('alert', 'ic-sm')}<span>Your liquid balance may drop below zero around <b>${esc(fmtD(P.lowest.d))}</b>, to about <b>${bal(P.lowest.v)}</b>.</span></p>`;
     const nx = P.events.find((e) => e.d > P.lowest.d && e.amount > 0);
-    return `<p class="note">${icon('calendar', 'ic-sm')}<span>Lowest around <b>${esc(fmtD(P.lowest.d))}</b> at <b>${rpShort(P.lowest.v)}</b>${nx ? `, just before ${esc(nx.label)} on ${esc(fmtD(nx.d))}` : ''}</span></p>`;
+    return `<p class="note">${icon('calendar', 'ic-sm')}<span>Lowest around <b>${esc(fmtD(P.lowest.d))}</b> at <b>${bal(P.lowest.v)}</b>${nx ? `, just before ${esc(nx.label)} on ${esc(fmtD(nx.d))}` : ''}</span></p>`;
   }
   function projectionTeaser() {
     const X = analytics();
@@ -952,8 +970,8 @@
     const mark = [{ i: n, v: P.days[n].mid, cls: 'sp-dot--end' }];
     if (L > 0 && L < n) mark.push({ i: L, v: P.days[L].mid, cls: P.lowest.v < 0 ? 'sp-dot--warn' : 'sp-dot--low' });
     return `<section class="sec sec-next">${secHead('Next 30 days', navLink('projection', 'Open Projection'))}
-      <p class="next-fig"><b>${rpShort(P.endMid)}</b><span>expected on ${esc(fmtD(P.end))}</span></p>
-      ${spark('next', [{ pts: P.days.map((d, i) => ({ i, v: d.mid, d: d.d })), cls: 'sp-line--dash', area: true }], { h: 88, mark, label: `Projected liquid balance, from ${rpShort(P.start)} today to ${rpShort(P.endMid)} on ${fmtD(P.end)}` })}
+      <p class="next-fig"><b>${bal(P.endMid)}</b><span>expected on ${esc(fmtD(P.end))}</span></p>
+      ${spark('next', [{ pts: P.days.map((d, i) => ({ i, v: d.mid, d: d.d })), cls: 'sp-line--dash', area: true }], { h: 88, mark, label: hidden() ? 'Projected liquid balance for the next 30 days, amounts hidden' : `Projected liquid balance, from ${rpShort(P.start)} today to ${rpShort(P.endMid)} on ${fmtD(P.end)}` })}
       <div class="spark-axis" aria-hidden="true"><span>Today</span><span>${esc(fmtD(P.end))}</span></div>${lowText(P)}</section>`;
   }
   function recentSection() {
@@ -1100,8 +1118,8 @@
     const P = X.P;
     if (historyDays() < 21) return `<section class="sec">${emptyState('Not enough history yet', 'The projection needs about 3 weeks of transactions to learn your spending pattern.', addBtn(), 'insights')}</section>`;
     return `<section class="card card-proj" aria-label="30-day projection">
-      <div class="card-head"><h2>Expected on ${esc(fmtD(P.end))}</h2><button class="tip-btn" type="button" data-action="proj-how" aria-label="How the projection works" data-tip="How the projection works">${icon('info', 'ic-sm')}</button></div>
-      ${figure('proj', P.endMid, { sign: P.endMid < 0 ? '−' : '', cls: P.endMid < 0 ? 'is-warn' : '' })}<p class="lead">Likely between ${rpShort(P.endLow)} and ${rpShort(P.endHigh)}</p>
+      <div class="card-head"><div class="head-eye"><h2>Expected on ${esc(fmtD(P.end))}</h2>${eyeBtn()}</div><button class="tip-btn" type="button" data-action="proj-how" aria-label="How the projection works" data-tip="How the projection works">${icon('info', 'ic-sm')}</button></div>
+      ${balFigure('proj', P.endMid, { sign: P.endMid < 0 ? '−' : '', cls: P.endMid < 0 ? 'is-warn' : '' })}<p class="lead">${hidden() ? 'Balances are hidden. Dates and scheduled items stay visible.' : `Likely between ${rpShort(P.endLow)} and ${rpShort(P.endHigh)}`}</p>
       ${facts([['Coming in', signed(P.income), P.income ? 'is-in' : ''], ['Going out', rpShort(-P.out.p50)], ['Net', signed(P.net)]])}
       <div class="legend"><span class="lg"><i class="lg-line"></i>Actual</span><span class="lg"><i class="lg-line lg-line--dash"></i>Projected</span><span class="lg"><i class="lg-band"></i>Likely range</span><span class="lg"><i class="lg-pay"></i>Income</span></div>
       <div class="chart-box chart-box--proj"><canvas id="proj-canvas" role="img" aria-label="Liquid balance, last 30 days and projected next 30 days"></canvas></div>
@@ -1127,7 +1145,7 @@
     const table = $('#proj-table');
     if (table) {
       const pick = P.days.filter((d) => d.k % 5 === 0 || d.k === P.horizon || (P.lowest && d.d === P.lowest.d));
-      table.innerHTML = `<table class="dtable"><thead><tr><th>Date</th><th>Expected</th><th>Likely range</th></tr></thead><tbody>${pick.map((d) => `<tr><td>${esc(fmtD(d.d, { dow: true }))}</td><td>${rp(d.mid)}</td><td>${rpShort(d.low)} – ${rpShort(d.high)}</td></tr>`).join('')}</tbody></table>`;
+      table.innerHTML = `<table class="dtable"><thead><tr><th>Date</th><th>Expected</th><th>Likely range</th></tr></thead><tbody>${pick.map((d) => `<tr><td>${esc(fmtD(d.d, { dow: true }))}</td><td>${balFull(d.mid)}</td><td>${hidden() ? bal(0) : `${rpShort(d.low)} – ${rpShort(d.high)}`}</td></tr>`).join('')}</tbody></table>`;
     }
     if (!window.Chart) { box.parentElement.innerHTML = '<div class="chart-empty">Chart library didn’t load. Reopen the app while online once.</div>'; return; }
     const past = P.past, fut = P.days.slice(1), nP = past.length;
@@ -1156,12 +1174,14 @@
     base.layout = { padding: { top: 18, right: 2 } };
     base.scales.y.beginAtZero = false;
     base.scales.y.position = 'right';
+    if (hidden()) base.scales.y.ticks.callback = () => '••••';
     base.scales.x.ticks = Object.assign(base.scales.x.ticks, { autoSkip: false, maxTicksLimit: undefined, callback: (v, i) => (ticks.has(i) ? short(labels[i]) : '') });
     base.plugins.tooltip.filter = (it) => it.datasetIndex >= 2 && it.raw !== null;
     base.plugins.tooltip.callbacks = {
       title: (items) => fmtD(labels[items[0].dataIndex], { dow: true, year: true }),
       label: (c) => {
         const i = c.dataIndex;
+        if (hidden() && c.datasetIndex <= 3) return c.datasetIndex === 3 && i === nP - 1 ? null : c.datasetIndex === 2 ? ' Balance hidden' : ' Expected balance hidden';
         if (c.datasetIndex === 2) return ` Balance ${rp(c.raw)}`;
         if (c.datasetIndex === 3) return i === nP - 1 ? null : ` Expected ${rp(c.raw)} (likely ${rpShort(lo[i])} – ${rpShort(hi[i])})`;
         if (c.datasetIndex === 4) { const ev = P.events.filter((e) => e.d === labels[i] && e.amount > 0).map((e) => e.label); return ev.length ? ` ${ev.join(', ')}` : ' Income'; }
@@ -1189,7 +1209,7 @@
     const one = m.oneOffs.slice(0, 5).map((t) => `<li>${esc(fmtD(t.d))}: ${esc(t.n || t.c)}, ${rp(t.m)}</li>`).join('');
     openSheet(`<h2 class="sheet-title">How the projection works</h2>
       <div class="prose">
-        <p><b>Starting point.</b> ${rp(P.start)}: every account marked <i>Aset</i> in sheet Rekening, minus what you owe on accounts marked <i>Liabilitas</i> (Saldo Final). Transfers between these accounts don’t change it.</p>
+        <p><b>Starting point.</b> ${balFull(P.start)}: every account marked <i>Aset</i> in sheet Rekening, minus what you owe on accounts marked <i>Liabilitas</i> (Saldo Final). Transfers between these accounts don’t change it.</p>
         <p><b>Recurring items.</b> ${plural(m.recurring, 'pattern', 'patterns')} from the last 6 months (listed below the chart) are placed on their next dates at their usual amount, the median of the last 3 times.</p>
         <p><b>Everyday spending.</b> Each future day borrows a real day from your last ${m.histDays} days that fell on the same weekday. This runs ${NF.format(m.sims)} times. The dashed line is the middle result, and the shaded band covers 8 out of 10 runs.</p>
         <p><b>Left out on purpose.</b> Income that doesn’t repeat, like bonuses or refunds, so the estimate stays on the safe side.${m.oneOffs.length ? ` Also ${plural(m.oneOffs.length, 'one-off purchase', 'one-off purchases')} above ${rp(m.oneOffCap)}, so they aren’t repeated:</p><ul>${one}</ul><p>` : ''}</p>
@@ -1495,16 +1515,16 @@
     const groups = kinds.map((k) => {
       const items = accs.filter((a) => a.kind === k).sort((a, b) => b.balance - a.balance);
       const debt = items.every((a) => a.nature === 'Liabilitas');
-      return `<h3 class="group-label"><span>${esc(KIND_LABEL[k] || k || 'Other')}</span><span>${debt ? 'Owed ' : ''}${rp(sum(items, (a) => a.balance))}</span></h3>
+      return `<h3 class="group-label"><span>${esc(KIND_LABEL[k] || k || 'Other')}</span><span>${debt ? 'Owed ' : ''}${balFull(sum(items, (a) => a.balance))}</span></h3>
         <div class="rows">${items.map((a) => {
           const isDebt = a.nature === 'Liabilitas';
           return `<button class="row" type="button" data-action="acc-open" data-name="${esc(a.name)}"><span class="tile tile--txt" aria-hidden="true">${esc(initials(a))}</span>
             <span class="row-main"><b>${esc(a.name)}</b><small>${esc(a.bank || '')}${a.nature === 'Aset Non-Likuid' ? ', non-liquid' : ''}</small></span>
-            <span class="row-end"><b>${rp(a.balance)}</b>${isDebt && a.balance ? '<small>owed</small>' : ''}</span></button>`;
+            <span class="row-end"><b>${balFull(a.balance)}</b>${isDebt && a.balance ? '<small>owed</small>' : ''}</span></button>`;
         }).join('')}</div>`;
     }).join('');
     return `${topbar('Accounts', { back: 'home' })}${banners()}${page('accounts', `
-      <section class="sec sec-worth" aria-label="Net worth"><p class="over">Net worth</p>${figure('worth', nw, { sign: nw < 0 ? '−' : '' })}${facts([['Liquid', rpShort(liquid)], ['Non-liquid', rpShort(nonLiquid)], ['Owed', rpShort(liab)]])}</section>
+      <section class="sec sec-worth" aria-label="Net worth"><div class="head-eye"><p class="over">Net worth</p>${eyeBtn()}</div>${balFigure('worth', nw, { sign: nw < 0 ? '−' : '' })}${facts([['Liquid', bal(liquid)], ['Non-liquid', bal(nonLiquid)], ['Owed', bal(liab)]])}</section>
       ${paretoSection()}
       <section class="sec sec-accs">${secHead('All accounts', '', 'Balances follow Saldo Final in sheet Rekening')}${groups}</section>`)}`;
   };
@@ -1529,8 +1549,8 @@
     const rows = shown.map((r) => {
       const left = prev; prev = r.cum;
       const f = flags.get(r.key);
-      const note = !f ? '' : `<p class="lps">${icon('alert', 'ic-xs')}<span>${f.type === 'non-bank' ? 'Not a bank, so the LPS deposit guarantee doesn’t apply' : `Deposits of ${rpShort(f.deposits)} are ${rpShort(f.over)} above the Rp 2 billion LPS limit`}</span></p>`;
-      return `<div class="prow"><p><span>${esc(label(r.key))}</span><b>${rpShort(r.value)}</b><small>${pct(r.share, r.share < 0.1 ? 1 : 0)}</small></p>
+      const note = !f ? '' : `<p class="lps">${icon('alert', 'ic-xs')}<span>${f.type === 'non-bank' ? 'Not a bank, so the LPS deposit guarantee doesn’t apply' : hidden() ? 'Deposits are above the Rp 2 billion LPS limit' : `Deposits of ${rpShort(f.deposits)} are ${rpShort(f.over)} above the Rp 2 billion LPS limit`}</span></p>`;
+      return `<div class="prow"><p><span>${esc(label(r.key))}</span><b>${bal(r.value)}</b><small>${pct(r.share, r.share < 0.1 ? 1 : 0)}</small></p>
         <div class="groove" aria-hidden="true"><i class="done" style="width:${(left * 100).toFixed(2)}%"></i><i class="pseg" style="left:${(left * 100).toFixed(2)}%;width:${Math.max(0.6, r.share * 100).toFixed(2)}%"></i><i class="t80"></i></div>${note}</div>`;
     }).join('');
     const top = as.rows[0];
@@ -1540,7 +1560,7 @@
       : 'Each bar starts where the previous one ends, so together they reach 100%. The notch marks 80%.';
     return `<section class="card card-pareto">${head}<p class="lead">${lede}</p><div class="prows">${rows}</div>
       ${restFlags.length ? `<p class="lps">${icon('alert', 'ic-xs')}<span>Check LPS cover for ${esc(restFlags.join(', '))}</span></p>` : ''}
-      ${rest.length || S.parAll ? `<button class="more-btn" type="button" data-action="par-more">${S.parAll ? 'Show fewer' : `Show ${rest.length} more, ${rpShort(sum(rest, (r) => r.value))}`}</button>` : ''}
+      ${rest.length || S.parAll ? `<button class="more-btn" type="button" data-action="par-more">${S.parAll ? 'Show fewer' : `Show ${rest.length} more, ${bal(sum(rest, (r) => r.value))}`}</button>` : ''}
       <p class="method">${foot}</p></section>`;
   }
 
@@ -1749,7 +1769,7 @@
     const to = kind === 'to', cur = to ? F.to : F.account, not = to ? F.account : '';
     const ranked = (to ? topAccounts(T_TR, 'to') : topAccounts(F.type)).filter((n) => n !== not);
     const byName = new Map(S.data.accounts.map((a) => [a.name, a]));
-    const row = (n) => { const a = byName.get(n) || {}; return opt(n, n === cur, `<span class="tile tile--txt" aria-hidden="true">${esc(initials(Object.assign({ name: n }, a)))}</span>`, n, a.bank || '', a.balance === undefined ? '' : rpShort(a.balance)); };
+    const row = (n) => { const a = byName.get(n) || {}; return opt(n, n === cur, `<span class="tile tile--txt" aria-hidden="true">${esc(initials(Object.assign({ name: n }, a)))}</span>`, n, a.bank || '', a.balance === undefined ? '' : bal(a.balance)); };
     const top = ranked.slice(0, 5), rest = ranked.slice(5).sort((a, b) => a.localeCompare(b));
     openSheet(`<h2 class="sheet-title">${to ? 'To account' : accLabel() === 'From' ? 'From account' : accLabel()}</h2><div class="rows">${top.map(row).join('')}</div>${rest.length ? `<h3 class="group-label"><span>Other accounts</span></h3><div class="rows">${rest.map(row).join('')}</div>` : ''}`, { layerCls: 'layer--pick' });
   }
@@ -2365,6 +2385,7 @@
     'sync': () => sync(),
     'settings': () => openSettings(),
     'sheet-close': () => closeSheet(),
+    'bal': () => toggleBalances(),
     'theme': (el) => {
       setTheme(themeNow() === 'dark' ? 'light' : 'dark', el);
       if (!prefs.themeHint) { prefs.themeHint = 1; savePrefs(); toast('Theme saved. To follow this device again, choose Automatic in Settings.', 'info', { duration: 4500 }); }

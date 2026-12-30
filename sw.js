@@ -4,7 +4,7 @@
  *  are never cached (they go straight to the network).
  *  ► When you upload a new version of any file, bump VERSION below.
  * ===================================================================== */
-const VERSION = 'monma-v1.5.0';
+const VERSION = 'monma-v1.5.1';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './analytics.js', './capture.js', './config.js', './demo.js', './manifest.webmanifest',
   './chart.umd.min.js', './plus-jakarta-sans.woff2',
