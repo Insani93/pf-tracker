@@ -1,11 +1,12 @@
 /* =====================================================================
- *  MonMa — capture.js  (v1.4.0)
+ *  MonMa — capture.js  (v1.4.1)
  *  Turns what you SAY or a RECEIPT's text into a transaction draft.
  *  Pure functions (no DOM, no network). The app shows the draft in the
  *  normal form; nothing is saved until you press Save.
  *
  *  parseVoice(text, ctx)    → draft
  *  parseReceipt(text, ctx)  → draft
+ *  bestReceipt(texts, ctx)  → draft  (same photo read more than once)
  *  ctx = { accounts, categories, transactions, today: 'YYYY-MM-DD' }
  *
  *  draft = { type, amount, date, account, toAccount, category, description,
@@ -461,6 +462,24 @@
 
   /* =========================================================== RECEIPT */
   const up = (s) => fold(s).toUpperCase();
+  /** Undo the typical OCR slips on a receipt line: split numbers ("45 .500"), letters read
+   *  inside numbers ("63,3OO"), damaged labels ("T0TAL", "T O T A L") and split dates. */
+  const DIGIT = { O: '0', o: '0', Q: '0', D: '0', I: '1', l: '1', '|': '1', S: '5', s: '5', B: '8', Z: '2' };
+  const TOTALISH = /\b(GRAND|TOTAL|JUMLAH|BAYAR|TAGIHAN|TUNAI|CASH|KEMBALI|KEMBALIAN|CHANGE|DIBAYAR|AMOUNT)\b/i;
+  function tidyLine(line) {
+    let s = String(line).replace(/[\u00a0\u2000-\u200b]/g, ' ').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim();
+    s = s.replace(/\bT\s+[O0]\s+T\s+A\s+[LI1]\b/gi, 'TOTAL').replace(/\bT[O0]TA[LI1|](?![A-Z0-9])/gi, 'TOTAL').replace(/\bJUM[LI1]AH\b/gi, 'JUMLAH').replace(/\bTUNA[I1L]\b/gi, 'TUNAI').replace(/\bKEMBA[LI1][I1L](?=\b|AN)/gi, 'KEMBALI');
+    // letters inside something that is clearly a number (needs a separator and at least one real digit)
+    s = s.replace(/(^|[^A-Za-z0-9.,])([\dOoQDIl|SsBZ]{1,3}(?:\s?[.,]\s?[\dOoQDIl|SsBZ]{3})+)(?![A-Za-z0-9])/g, (m, a, b) => (/\d/.test(b) ? a + b.replace(/[OoQDIl|SsBZ]/g, (c) => DIGIT[c]) : m));
+    s = s.replace(/(^|[^A-Za-z0-9])([\dO]{1,2})(\s?[\/\-.]\s?)([\dO]{1,2})(\s?[\/\-.]\s?)([\dO]{4}|[\dO]{2})(?![A-Za-z0-9.,])/g, (m, a, d, s1, mo, s2, y) => (/\d/.test(d + mo + y) ? a + [d, s1.trim(), mo, s2.trim(), y].join('').replace(/O/g, '0') : m));
+    // "45 .500" / "45. 500" → "45.500"
+    s = s.replace(/(\d)\s+([.,]\d{3})(?!\d)/g, '$1$2').replace(/(\d[.,])\s+(\d{3})(?!\d)/g, '$1$2');
+    // "Rp 45 500" or "TOTAL 45 500": a space used as the thousands separator
+    const glue = (n) => n.replace(/ /g, '.');
+    s = s.replace(/(RP\.?\s*)([1-9]\d{0,2}(?: \d{3})+)(?![\d.,])/gi, (m, a, n) => a + glue(n));
+    if (TOTALISH.test(s)) s = s.replace(/(^|[^\d.,])([1-9]\d{0,2}(?: \d{3})+)$/, (m, a, n) => a + glue(n));
+    return s.replace(/(\d)\s*,?\s*[-–—=]+$/, '$1'); // "85.000,-"
+  }
   /** Money value of a receipt number token, or null when it isn't money (dates, qty, codes). */
   function moneyOf(tok) {
     const s = tok.replace(/[.,]$/, '');
@@ -468,8 +487,8 @@
     if (/^\d{1,3}([.,]\d{3})+$/.test(s)) return Number(s.replace(/[.,]/g, ''));
     if ((m = s.match(/^(\d{1,3}(?:([.,])\d{3})*|\d+)([.,])(\d{2})$/))) {
       if (m[2] && m[2] === m[3]) return null;           // "1.234.56" is not a price
-      if (m[4] !== '00') return null;                    // 12,50 → weight / qty, not rupiah
-      return Number(m[1].replace(/[.,]/g, ''));
+      if (m[4] !== '00' && !m[2]) return null;           // 12,50 → weight / qty, not rupiah
+      return Math.round(Number(m[1].replace(/[.,]/g, '') + '.' + m[4])); // "20.665,50" → 20666
     }
     if (/^\d{3,9}$/.test(s)) return Number(s);
     return null;
@@ -485,11 +504,11 @@
       if (/[:\/]/.test(after) || /[:\/]/.test(before)) continue;     // times "19:20", dates "14/12"
       if (/[A-Z]/.test(before) && !m[1]) continue;                      // codes like "A123"
       const v = moneyOf(m[2]);
-      if (v !== null && v >= 100) out.push({ v, rp: !!m[1], at: m.index });
+      if (v !== null && v >= 100) out.push({ v, rp: !!m[1], at: m.index, plain: /^\d+$/.test(m[2]) });
     }
     return out;
   }
-  const P1 = /(GRAND\s*TOTAL|TOTAL\s*(BAYAR|BELANJA|PEMBAYARAN|TAGIHAN|AKHIR|HARGA|DUE|IDR|RP|TRANSAKSI|PENJUALAN)|JUMLAH\s*(BAYAR|TAGIHAN|TOTAL|DIBAYAR)|AMOUNT\s*DUE|NET\s*TOTAL|HARUS\s*DIBAYAR|TOTAL\s*:|^TOTAL\b)/;
+  const P1 = /(GRAND\s*TOTAL|TOTAL\s*(BAYAR|BELANJA|PEMBAYARAN|TAGIHAN|AKHIR|HARGA|DUE|IDR|RP|TRANSAKSI|PENJUALAN|PESANAN|PAID|PAYMENT)|RP\s*BAYAR|JUMLAH\s*(BAYAR|TAGIHAN|TOTAL|DIBAYAR)|AMOUNT\s*DUE|NET\s*TOTAL|HARUS\s*DIBAYAR|TOTAL\s*:|^TOTAL\b|NOMINAL\s*(TRANSAKSI|PEMBAYARAN|TRANSFER)?\s*:?$)/;
   const P2 = /\b(TOTAL|JUMLAH|TAGIHAN|TTL|AMOUNT|NETTO)\b/;
   const BAD = /(SUB\s*-?\s*TOTAL|TOTAL\s*(ITEM|QTY|DISK|DISC|HEMAT|PPN|PAJAK|TAX|POTONGAN|SAVING|BARANG|POIN|POINT|VOUCHER)|JUMLAH\s*(ITEM|BARANG|QTY|POIN)|ITEM\s*TOTAL|TOTAL\s*ANDA\s*HEMAT)/;
   const NOT_TOTAL = /\b(DISKON|DISC|DISCOUNT|HEMAT|POTONGAN|PPN|PAJAK|TAX|DPP|SERVICE|SERV|SVC|POIN|POINT|SALDO|VOUCHER|KEMBALI|KEMBALIAN|CHANGE|TUNAI|CASH|SUBTOTAL|DONASI|PEMBULATAN|ROUNDING)\b/;
@@ -499,6 +518,7 @@
 
   const KNOWN = [
     ['Indomaret', /INDOMARET|INDOMARCO/], ['Alfamart', /ALFAMART|SUMBER\s*ALFARIA/], ['Alfamidi', /ALFAMIDI|MIDI\s*UTAMA/], ['Alfa Express', /ALFA\s*EXPRESS/],
+    ['Shopee', /SHOPEE(?!\s*PAY)/], ['Tokopedia', /TOKOPEDIA/], ['Grab', /\bGRAB\b/], ['Gojek', /\bGO\s*-?\s*JEK\b/], ['PLN', /\bPLN\b/],
     ['Superindo', /SUPER\s*INDO|LION\s*SUPER/], ['Hypermart', /HYPERMART|MATAHARI\s*PUTRA/], ['Transmart', /TRANSMART/], ['Carrefour', /CARREFOUR/], ['Lotte Mart', /LOTTE\s*MART|LOTTE\s*GROSIR/],
     ['Giant', /\bGIANT\b/], ['Ranch Market', /RANCH\s*MARKET/], ['Farmers Market', /FARMERS\s*MARKET/], ['Grand Lucky', /GRAND\s*LUCKY/], ['Lawson', /LAWSON/], ['FamilyMart', /FAMILY\s*MART/], ['Circle K', /CIRCLE\s*K/],
     ['Starbucks', /STARBUCKS/], ['Kopi Kenangan', /KOPI\s*KENANGAN/], ['Janji Jiwa', /JANJI\s*JIWA/], ['Fore Coffee', /FORE\s*COFFEE/], ['Tomoro Coffee', /TOMORO/], ['Point Coffee', /POINT\s*COFFEE/], ['Chatime', /CHATIME/], ['J.CO', /J\.?\s*CO\b/],
@@ -508,7 +528,7 @@
     ['Pertamina', /PERTAMINA|SPBU|PERTAMAX|PERTALITE/], ['Shell', /\bSHELL\b/], ['BP', /\bBP\s*(AKR)?\b.*(ULTIMATE|92|95)/], ['Vivo', /\bVIVO\b.*(REVVO|ENERGY)/],
     ['ACE Hardware', /\bACE\b.*HARDWARE|KAWAN\s*LAMA/], ['Informa', /INFORMA/], ['IKEA', /\bIKEA\b/], ['Miniso', /MINISO/], ['Uniqlo', /UNIQLO/], ['Gramedia', /GRAMEDIA/], ['Matahari', /MATAHARI\s*(DEPT|DEPARTMENT)/], ['Mitra10', /MITRA\s*10/], ['Depo Bangunan', /DEPO\s*BANGUNAN/],
   ];
-  const BOILER = /(STRUK|RECEIPT|INVOICE|\bNOTA\b|\bBILL\b|NPWP|\bJL\b|\bJLN\b|JALAN|TELP|\bTEL\b|PHONE|\bHP\b|\bWA\b|KASIR|CASHIER|TANGGAL|\bTGL\b|WAKTU|\bJAM\b|SELAMAT|WELCOME|TERIMA\s*KASIH|THANK|WWW|HTTP|\.COM|@|\bKOTA\b|\bKEC\b|\bKEL\b|\bRT\b|\bRW\b|\bNO\b|COPY|DUPLIKAT|SALINAN|\bPOS\b|\bORDER\b|\bMEJA\b|TABLE)/;
+  const BOILER = /(STRUK|RECEIPT|INVOICE|\bNOTA\b|\bBILL\b|NPWP|\bJL\b|\bJLN\b|JALAN|TELP|\bTEL\b|PHONE|\bHP\b|\bWA\b|KASIR|CASHIER|TANGGAL|\bTGL\b|WAKTU|\bJAM\b|SELAMAT|WELCOME|TERIMA\s*KASIH|THANK|WWW|HTTP|\.COM|@|\bKOTA\b|\bKEC\b|\bKEL\b|\bRT\b|\bRW\b|\bNO\b|COPY|DUPLIKAT|SALINAN|\bPOS\b|\bORDER\b|\bMEJA\b|TABLE|BERHASIL|SUKSES|SUCCESS|PEMBAYARAN|PAYMENT|TRANSAKSI|TRANSFER|RINCIAN|PESANAN|DETAIL|QRIS|\bDATE\b|\bBANK\b)/;
 
   function merchantOf(lines, ctx) {
     const head = lines.slice(0, 8);
@@ -525,6 +545,14 @@
     if (bestMine) return { name: canonicalDesc(bestMine.k, ctx, T_OUT), how: 'history' };
     const all = lines.map(up).join('\n');
     for (const [name, re] of KNOWN) if (re.test(all)) return { name, how: 'known' };
+    // e-wallet / m-banking / QRIS screens: the shop is the line after "Dibayar ke", "Merchant", …
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(?:di\s*bayar(?:kan)?\s*ke|bayar\s*ke|paid\s*to|kepada|nama\s*(?:merchant|toko|penerima)|(?:ke|to|penerima|merchant)(?=\s*(?::|$)))(?![a-z])\s*:?\s*(.*)$/i);
+      if (!m) continue;
+      const cand = (m[1] || lines[i + 1] || '').trim();
+      if (/^\W*\d/.test(cand) || (cand.match(/[a-z]/gi) || []).length < 3 || BOILER.test(up(cand))) continue;
+      return { name: titleCase(cand.replace(/[^\w&'.\- ]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()).slice(0, 60), how: 'payee' };
+    }
     for (const l of lines.slice(0, 5)) {
       const U = up(l);
       const letters = (U.match(/[A-Z]/g) || []).length;
@@ -551,7 +579,7 @@
     }
     const r2 = /(?<!\d)(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})(?!\d)/g;
     while ((m = r2.exec(U))) { const iso = validYMD(+m[1], +m[2], +m[3]); if (ok(iso)) cands.push({ iso, at: m.index }); }
-    const r3 = /(?<!\d)(\d{1,2})[\s\-\/.]*(JANUARI|JANUARY|JAN|FEBRUARI|FEBRUARY|PEBRUARI|FEB|MARET|MARCH|MAR|APRIL|APR|MEI|MAY|JUNI|JUNE|JUN|JULI|JULY|JUL|AGUSTUS|AUGUST|AGT|AGU|AUG|SEPTEMBER|SEPT|SEP|OKTOBER|OCTOBER|OKT|OCT|NOVEMBER|NOPEMBER|NOV|NOP|DESEMBER|DECEMBER|DES|DEC)[\s\-\/.,]*(\d{4}|\d{2})(?!\d)/g;
+    const r3 = /(?<!\d)(\d{1,2})[\s\-\/.]*(JANUARI|JANUARY|JAN|FEBRUARI|FEBRUARY|PEBRUARI|FEB|MARET|MARCH|MAR|APRIL|APR|MEI|MAY|JUNI|JUNE|JUN|JULI|JULY|JUL|AGUSTUS|AUGUST|AGT|AGU|AUG|SEPTEMBER|SEPT|SEP|OKTOBER|OCTOBER|OKT|OCT|NOVEMBER|NOPEMBER|NOV|NOP|DESEMBER|DECEMBER|DES|DEC)[\s\-\/.,']*(\d{4}|\d{2})(?![\d:])/g;
     while ((m = r3.exec(U))) { const iso = validYMD(yr(+m[3]), MONTHS[m[2].toLowerCase()], +m[1]); if (ok(iso)) cands.push({ iso, at: m.index }); }
     const r4 = /(JAN|FEB|MAR|APR|MAY|MEI|JUN|JUL|AUG|AGU|SEP|OCT|OKT|NOV|DEC|DES)[A-Z]*\s+(\d{1,2}),?\s+(\d{4})/g;
     while ((m = r4.exec(U))) { const iso = validYMD(+m[3], MONTHS[m[1].toLowerCase()], +m[2]); if (ok(iso)) cands.push({ iso, at: m.index }); }
@@ -598,6 +626,13 @@
         if (k >= 0) cands.push({ v: run[k], pri: pri + 1.5, i: L.i, how: `matched to “${word}” by column position` });
       }
     }
+    // Labels and amounts in separate blocks: find total, cash, change printed one after the other
+    // where total = cash − change (three numbers agreeing by chance is very unlikely).
+    let trio = null;
+    if (info.some((L) => CHANGE.test(L.label))) {
+      const seq = info.flatMap((L) => L.money.map((x) => ({ v: x.v, i: L.i })));
+      for (let k = 0; k + 2 < seq.length; k++) if (seq[k + 2].v >= 100 && seq[k].v === seq[k + 1].v - seq[k + 2].v) trio = seq[k];
+    }
     // cash paid − change
     let tender = null, change = null;
     for (const L of info) {
@@ -614,11 +649,24 @@
       if (Math.abs(derived - best.v) < 1) { conf = 'high'; how += '; cash paid minus change agrees'; }
       else if (best.pri > 2) { best = { v: derived }; conf = 'medium'; how = 'cash paid minus change'; }
     }
+    if (trio && (!best || best.pri > 2) && !(best && conf === 'high')) { best = { v: trio.v, i: best ? best.i : undefined, pri: 2 }; conf = 'high'; how = 'as cash paid minus change'; }
+    if (conf !== 'high' && (!best || best.pri > 2) && derived === null && info.some((L) => !L.money.length && TENDER.test(L.label))) {
+      // paid by card / QRIS: the total is printed again as the payment, usually as the last two amounts
+      const seq = info.filter((L) => L.onlyMoney).map((L) => ({ v: L.money[0].v, i: L.i }));
+      const z = seq.length - 1;
+      if (z >= 1 && seq[z].v === seq[z - 1].v && seq[z].v >= 1000) { best = { v: seq[z].v, i: best ? best.i : undefined }; conf = 'medium'; how = 'printed twice, as total and as payment'; }
+    }
+    if (best && conf === 'high' && derived !== null && Math.abs(derived - best.v) >= 1 && Math.abs(derived - best.v) > 100) { conf = 'medium'; how += ', but cash paid minus change gives ' + fmtRp(derived); }
     if (!best && derived !== null) { best = { v: derived }; conf = 'medium'; how = 'cash paid minus change'; }
     if (!best) {
       // last resort: the largest price on the receipt that isn't cash paid / change / a code
-      const pool = info.filter((L) => L.money.length && !NOT_TOTAL.test(L.label) && !ID_LINE.test(L.U)).flatMap((L) => L.money.map((x) => x.v)).filter((v) => v !== tender);
+      const pool = info.filter((L) => L.money.length && !NOT_TOTAL.test(L.label) && !ID_LINE.test(L.U)).flatMap((L) => L.money.filter((x) => x.rp || (x.v >= 1000 && !(x.plain && (x.v < 2100 || x.v > 9999999)))).map((x) => x.v)).filter((v) => v !== tender); // never a year or a long code
       if (pool.length) { best = { v: Math.max(...pool) }; conf = 'low'; how = 'largest amount on the receipt'; }
+    }
+    // A total smaller than an item on the same receipt was probably cut off by the OCR
+    if (best && conf === 'high') {
+      const top = Math.max(0, ...info.filter((L) => L.money.length && L.money[L.money.length - 1].v % 1 === 0 && !NOT_TOTAL.test(L.label) && !TENDER.test(L.label) && !BAD.test(L.label) && !ID_LINE.test(L.U)).flatMap((L) => L.money.filter((x) => x.v < 1e8).map((x) => x.v)));
+      if (best.v < 1000 || top > best.v * 1.5) conf = 'medium';
     }
     return best ? { value: best.v, conf, how, line: best.i } : null;
   }
@@ -648,7 +696,7 @@
 
   function parseReceipt(text, ctx) {
     ctx = Object.assign({ accounts: [], categories: {}, transactions: [], today: isoOf(new Date()) }, ctx || {});
-    const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l && !/^[-=*_.\s]+$/.test(l));
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map(tidyLine).filter((l) => l && !/^[-=*_.\s]+$/.test(l));
     const checks = [];
     const total = receiptTotal(lines);
     const date = receiptDate(lines.join('\n'), ctx.today);
@@ -671,7 +719,7 @@
     if (total) checks.push({ field: 'amount', status: total.conf === 'high' ? 'ok' : 'check', note: total.conf === 'high' ? `Read ${total.how}` : `Best guess: ${total.how}. Compare with the photo.` });
     else checks.push({ field: 'amount', status: 'missing', note: 'Total not found — type it in.' });
     checks.push({ field: 'date', status: date ? 'ok' : 'check', note: date ? 'printed on the receipt' : 'no date found, so today is used' });
-    checks.push({ field: 'description', status: merchant ? (merchant.how === 'first line' ? 'check' : 'ok') : 'missing', note: merchant ? (merchant.how === 'first line' ? 'Store name taken from the first line' : merchant.how === 'history' ? 'Store name, spelled like your earlier entries' : 'Store name from the receipt') : 'Store name not found' });
+    checks.push({ field: 'description', status: merchant ? (merchant.how === 'first line' || merchant.how === 'payee' ? 'check' : 'ok') : 'missing', note: merchant ? (merchant.how === 'first line' ? 'Store name taken from the first line' : merchant.how === 'payee' ? 'Taken from the payment’s recipient' : merchant.how === 'history' ? 'Store name, spelled like your earlier entries' : 'Store name from the receipt') : 'Store name not found' });
     checks.push({ field: 'account', status: account ? 'ok' : 'missing', note: account ? `Paid with ${account} (from the receipt)` : pay.qris ? 'Paid by QRIS — choose which account' : 'Payment method not found — your usual account is selected' });
     checks.push({ field: 'category', status: cat ? (cat.source === 'history' ? 'ok' : 'check') : 'missing', note: cat ? (cat.source === 'history' ? `Like your earlier “${cat.like}”` : `Guessed from “${cat.word}”`) : 'Choose a category.' });
 
@@ -686,5 +734,33 @@
     };
   }
 
-  root.PFCapture = { parseVoice, parseReceipt, guessCategory, _h: { tokenize, amountsIn, evalRun, dateIn, accountsIn, moneyOf, moneyTokens, receiptTotal, receiptDate, merchantOf, numOf } };
+  const RANK = { ok: 2, check: 1, missing: 0 };
+  /** How much of a receipt draft can be trusted. The amount matters most. */
+  function receiptScore(d) {
+    const st = (f) => RANK[(d.checks.find((c) => c.field === f) || {}).status] || 0;
+    return st('amount') * 10 + (d.amount >= 1000 ? 3 : 0) + (st('date') === 2 ? 4 : 0) + st('description') * 2 + st('account');
+  }
+  /** True when a second reading of the photo is worth the wait. */
+  function receiptIsWeak(d) {
+    const st = (f) => (d.checks.find((c) => c.field === f) || {}).status;
+    return st('amount') !== 'ok' || st('date') !== 'ok';
+  }
+  /** Same photo, several readings: keep the best and fill its gaps from the others. */
+  function bestReceipt(texts, ctx) {
+    const ds = texts.map((t) => parseReceipt(t, ctx)).sort((a, b) => receiptScore(b) - receiptScore(a));
+    const best = ds[0];
+    const chk = (d, f) => d.checks.find((c) => c.field === f);
+    for (const d of ds.slice(1)) {
+      const b = chk(best, 'amount'), o = chk(d, 'amount');
+      if (b.status === 'check' && d.amount === best.amount && d.amount > 0) b.note = b.note.replace('Best guess', 'Read twice with the same result');
+      else if (b.status === 'ok' && o.status === 'ok' && d.amount !== best.amount) { b.status = 'check'; b.note = `Two readings differ: ${fmtRp(best.amount)} or ${fmtRp(d.amount)}. Compare with the photo.`; }
+      for (const [f, key] of [['date', 'date'], ['description', 'description'], ['account', 'account'], ['category', 'category']]) {
+        const x = chk(best, f), y = chk(d, f);
+        if (RANK[y.status] > RANK[x.status]) { best[key] = d[key]; Object.assign(x, y); }
+      }
+    }
+    return best;
+  }
+
+  root.PFCapture = { parseVoice, parseReceipt, bestReceipt, receiptIsWeak, guessCategory, _h: { tokenize, amountsIn, evalRun, dateIn, accountsIn, moneyOf, moneyTokens, receiptTotal, receiptDate, merchantOf, numOf } };
 })(typeof window !== 'undefined' ? window : globalThis);

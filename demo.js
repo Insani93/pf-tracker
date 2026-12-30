@@ -174,6 +174,7 @@ window.PFDemo = (() => {
       const rid = 'demo-' + id();
       return { ok: true, text: sampleReceipt(), receipt: { id: rid, url: 'https://drive.google.com/file/d/' + rid + '/view', name: 'Struk (demo).jpg' } };
     }
+    if (action === 'rereadReceipt') return { ok: true, text: sampleReceipt() };
     if (action === 'discardReceipt') return { ok: true };
     throw fail('BAD_REQUEST', 'Unknown action');
   }

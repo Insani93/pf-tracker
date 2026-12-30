@@ -6,16 +6,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>MonMa</title>
   <meta name="description" content="Record income and expenses straight into your Google Sheet.">
-  <meta name="theme-color" content="#F9F8F6">
-  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#0B1F3A">
+  <meta name="color-scheme" content="light dark">
+  <script>/* set the theme before the first paint, so it never flashes */
+    try { var t = (JSON.parse(localStorage.getItem('pf.prefs') || '{}')).theme; } catch (e) { /* first run */ }
+    document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  </script>
   <meta name="referrer" content="no-referrer">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="MonMa">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="32x32" href="monma-32.png">
-  <link rel="apple-touch-icon" href="monma-apple-touch.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="monma-blue-32.png">
+  <link rel="apple-touch-icon" href="monma-blue-apple.png">
   <link rel="preload" href="plus-jakarta-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
